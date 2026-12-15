@@ -18,7 +18,18 @@ const FPS: f64 = 30.0;
 /// ffmpeg arguments that mux `video` with `audio` (file, frames of its scene).
 /// Each track is padded with silence to its scene length so later scenes never drift.
 /// The video stream is copied, not re-encoded.
-pub fn ffmpeg_args(video: &Path, audio: &[(PathBuf, u32)], out: &Path) -> Vec<String> {
+///
+/// `video_secs` is the length of the video. Normally it equals the sum of the scene lengths and
+/// the video is copied. When the audio was made again and is now longer or shorter, the video
+/// is re-encoded to the audio length instead (last frame held, or cut).
+pub fn ffmpeg_args(
+    video: &Path,
+    audio: &[(PathBuf, u32)],
+    video_secs: f64,
+    out: &Path,
+) -> Vec<String> {
+    let audio_secs = audio.iter().map(|(_, f)| *f as f64 / FPS).sum::<f64>();
+    let matches = (video_secs - audio_secs).abs() < 0.1;
     let mut args: Vec<String> = ["-y", "-loglevel", "error", "-i"]
         .iter()
         .map(|s| s.to_string())
@@ -37,10 +48,40 @@ pub fn ffmpeg_args(video: &Path, audio: &[(PathBuf, u32)], out: &Path) -> Vec<St
         labels.push_str(&format!("[a{i}]"));
     }
     graph.push_str(&format!("{labels}concat=n={}:v=0:a=1[aout]", audio.len()));
-    for a in ["-filter_complex", &graph, "-map", "0:v", "-map", "[aout]"] {
+    let video_map = if matches {
+        "0:v".to_string()
+    } else {
+        // Hold the last frame if the audio is longer; the -t below cuts it if shorter.
+        let extra = (audio_secs - video_secs).max(0.0);
+        graph.push_str(&format!(
+            ";[0:v]tpad=stop_mode=clone:stop_duration={extra:.3}[vout]"
+        ));
+        "[vout]".to_string()
+    };
+    for a in [
+        "-filter_complex",
+        &graph,
+        "-map",
+        &video_map,
+        "-map",
+        "[aout]",
+    ] {
         args.push(a.to_string());
     }
-    for a in ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"] {
+    if matches {
+        for a in ["-c:v", "copy"] {
+            args.push(a.to_string());
+        }
+    } else {
+        for a in [
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        ] {
+            args.push(a.to_string());
+        }
+        args.push("-t".to_string());
+        args.push(format!("{audio_secs:.3}"));
+    }
+    for a in ["-c:a", "aac", "-b:a", "192k"] {
         args.push(a.to_string());
     }
     args.push(out.to_string_lossy().to_string());
@@ -78,7 +119,8 @@ pub fn run(store: &Store, ws: &str, id: &str, ctx: &JobCtx) -> Result<(), String
     (ctx.progress)(0.1, "Menggabungkan video dan suara…");
     let part = dir.join("final.part.mp4");
     let mut cmd = process::command("ffmpeg");
-    cmd.args(ffmpeg_args(&video, &audio, &part));
+    let video_secs = probe_duration(&video)?;
+    cmd.args(ffmpeg_args(&video, &audio, video_secs, &part));
     let result = process::run(
         cmd,
         None,
@@ -201,6 +243,7 @@ mod tests {
         let args = ffmpeg_args(
             Path::new("v.mp4"),
             &[(PathBuf::from("a.mp3"), 60), (PathBuf::from("b.mp3"), 45)],
+            3.5,
             Path::new("out.mp4"),
         );
         let text = args.join(" ");
@@ -209,6 +252,61 @@ mod tests {
         assert!(text.contains("concat=n=2:v=0:a=1"), "{text}");
         assert!(text.contains("-c:v copy"), "{text}");
         assert_eq!(args.last().unwrap(), "out.mp4");
+    }
+
+    #[test]
+    fn copies_the_video_when_lengths_match_and_reencodes_when_not() {
+        let tracks = [(PathBuf::from("a.mp3"), 60)];
+        let same = ffmpeg_args(Path::new("v.mp4"), &tracks, 2.0, Path::new("o.mp4")).join(" ");
+        assert!(
+            same.contains("-c:v copy") && !same.contains("tpad"),
+            "{same}"
+        );
+        let longer = ffmpeg_args(Path::new("v.mp4"), &tracks, 1.0, Path::new("o.mp4")).join(" ");
+        assert!(
+            longer.contains("tpad=stop_mode=clone:stop_duration=1.000"),
+            "{longer}"
+        );
+        assert!(
+            longer.contains("libx264") && longer.contains("-t 2.000"),
+            "{longer}"
+        );
+    }
+
+    fn mux_with_video_of(video_secs: &str, scene_frames: u32, audio_secs: &str) -> f64 {
+        let dir = tempfile::tempdir().unwrap();
+        let v = dir.path().join("v.mp4");
+        let a = dir.path().join("a.mp3");
+        let out = dir.path().join("out.mp4");
+        make_video(&v, video_secs);
+        make_audio(&a, audio_secs);
+        let mut cmd = process::command("ffmpeg");
+        cmd.args(ffmpeg_args(
+            &v,
+            &[(a, scene_frames)],
+            probe_duration(&v).unwrap(),
+            &out,
+        ));
+        process::run(
+            cmd,
+            None,
+            &AtomicBool::new(false),
+            Duration::from_secs(60),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(streams(&out), vec!["audio", "video"]);
+        probe_duration(&out).unwrap()
+    }
+
+    #[test]
+    fn stale_video_is_stretched_or_cut_to_the_new_audio_length() {
+        // Voice got longer: 2s video, 3s of audio -> 3s file.
+        let longer = mux_with_video_of("2", 90, "2.9");
+        assert!((longer - 3.0).abs() < 0.15, "got {longer}");
+        // Voice got shorter: 3s video, 1s of audio -> 1s file.
+        let shorter = mux_with_video_of("3", 30, "0.9");
+        assert!((shorter - 1.0).abs() < 0.15, "got {shorter}");
     }
 
     #[test]
@@ -222,7 +320,7 @@ mod tests {
         make_audio(&a1, "1");
         make_audio(&a2, "0.9");
         let mut cmd = process::command("ffmpeg");
-        cmd.args(ffmpeg_args(&v, &[(a1, 60), (a2, 30)], &out));
+        cmd.args(ffmpeg_args(&v, &[(a1, 60), (a2, 30)], 3.0, &out));
         process::run(
             cmd,
             None,

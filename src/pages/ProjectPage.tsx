@@ -125,7 +125,12 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
       <div className="sheet">
         {STEPS.map((step, i) => {
           const state = project.steps[step];
-          const unlocked = i === 0 || project.steps[STEPS[i - 1]].status === "done";
+          // Mirrors pipeline::can_run: combine may use a video that is out of date.
+          const unlocked =
+            i === 0 ||
+            (step === "combine"
+              ? project.steps.video.status !== "empty" && project.steps.audio.status === "done"
+              : project.steps[STEPS[i - 1]].status === "done");
           const running = job?.project === id && job.step === step;
           const copy = COPY[step];
           return (
@@ -165,6 +170,13 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                     </li>
                   ))}
                 </ol>
+              )}
+              {step === "combine" && unlocked && project.steps.video.status === "stale" && (
+                <p className="notice">
+                  Video belum disesuaikan dengan suara terbaru. Hasilnya tetap dibuat: video diperpanjang
+                  (frame terakhir ditahan) atau dipotong mengikuti suara, tetapi gambar tiap adegan bisa
+                  tidak pas dengan suaranya. Buat ulang video kalau ingin pas.
+                </p>
               )}
               {step === "combine" && view.final_version !== null && (
                 <>

@@ -10,10 +10,14 @@ fn position(step: Step) -> usize {
 }
 
 /// A step can run once the step before it is `Done` (narration can always run).
+/// Combine is the exception: it also accepts an out-of-date video, see below.
 pub fn can_run(s: &Steps, step: Step) -> bool {
-    match position(step) {
-        0 => true,
-        i => s.get(ORDER[i - 1]).status == StepStatus::Done,
+    match step {
+        Step::Narration => true,
+        // The video may be out of date after a new voice: combining it anyway is allowed
+        // as long as it exists and the audio is current.
+        Step::Combine => s.video.status != StepStatus::Empty && s.audio.status == StepStatus::Done,
+        _ => s.get(ORDER[position(step) - 1]).status == StepStatus::Done,
     }
 }
 
@@ -61,6 +65,29 @@ mod tests {
         assert!(!can_run(&s, Step::Audio));
         s.narration.status = StepStatus::Done;
         assert!(can_run(&s, Step::Audio));
+    }
+
+    #[test]
+    fn combine_may_use_a_stale_video_when_the_audio_is_fresh() {
+        let mut s = all_done();
+        s.audio.status = StepStatus::Done;
+        s.video.status = StepStatus::Stale;
+        assert!(can_run(&s, Step::Combine));
+        s.video.status = StepStatus::Empty;
+        assert!(!can_run(&s, Step::Combine), "no video to combine yet");
+        s.video.status = StepStatus::Stale;
+        s.audio.status = StepStatus::Stale;
+        assert!(
+            !can_run(&s, Step::Combine),
+            "stale audio is not worth combining"
+        );
+    }
+
+    #[test]
+    fn video_still_needs_fresh_audio() {
+        let mut s = all_done();
+        s.audio.status = StepStatus::Stale;
+        assert!(!can_run(&s, Step::Video));
     }
 
     #[test]

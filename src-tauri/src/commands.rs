@@ -6,7 +6,7 @@ use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
 use crate::settings::{self, Settings};
 use crate::store::Store;
-use crate::{combine, pipeline, scenes, secrets, tts};
+use crate::{combine, fish, pipeline, scenes, secrets, tts};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -120,6 +120,18 @@ fn is_implemented(step: Step) -> bool {
         step,
         Step::Narration | Step::Audio | Step::Video | Step::Combine
     )
+}
+
+/// Voices from the public Fish Audio library, for the workspace voice picker.
+#[tauri::command]
+pub async fn list_voices(
+    query: String,
+    language: String,
+    page: u32,
+) -> Result<fish::VoicePage, String> {
+    tauri::async_runtime::spawn_blocking(move || fish::list_voices(&query, &language, page))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

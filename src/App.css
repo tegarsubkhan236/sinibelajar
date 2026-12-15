@@ -584,3 +584,85 @@ textarea {
     transition: none !important;
   }
 }
+
+/* Voice picker */
+
+.voices {
+  margin: 20px 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+
+.voices h3 {
+  margin: 0 0 4px;
+}
+
+.voice-search {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.voice-search input {
+  flex: 1 1 200px;
+  width: auto;
+  min-width: 0;
+}
+
+.voice-search select {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.voice-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.voice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--paper-2);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+
+.voice-chosen {
+  border-color: var(--done);
+  box-shadow: inset 3px 0 0 var(--done);
+}
+
+.voice-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.voice-desc,
+.voice-info small {
+  color: var(--ink-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice audio {
+  height: 36px;
+  width: 220px;
+}
+
+@media (max-width: 760px) {
+  .voice {
+    grid-template-columns: 1fr;
+  }
+
+  .voice audio {
+    width: 100%;
+  }
+}

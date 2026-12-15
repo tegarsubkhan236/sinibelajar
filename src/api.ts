@@ -75,12 +75,28 @@ export interface JobFinished {
   error: string | null;
 }
 
+export interface Voice {
+  id: string;
+  title: string;
+  description: string;
+  tags: string[];
+  sample_url: string | null;
+  likes: number;
+}
+
+export interface VoicePage {
+  voices: Voice[];
+  has_more: boolean;
+}
+
 export const STEPS: Step[] = ["narration", "audio", "video", "combine"];
 
 /** Steps that the backend can run so far. Grows as each step is built. */
 export const IMPLEMENTED: Step[] = ["narration", "audio", "video", "combine"];
 
 export const api = {
+  listVoices: (query: string, language: string, page: number) =>
+    invoke<VoicePage>("list_voices", { query, language, page }),
   listWorkspaces: () => invoke<Workspace[]>("list_workspaces"),
   saveWorkspace: (workspace: Workspace) =>
     invoke<Workspace>("save_workspace", { workspace }),

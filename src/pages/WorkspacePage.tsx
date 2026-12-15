@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText, STEPS, type Aspect, type Project, type Workspace } from "../api";
 import type { Go } from "../App";
+import { VoicePicker } from "../components/VoicePicker";
 
 const ASPECTS: { value: Aspect; label: string }[] = [
   { value: "16:9", label: "16:9, layar lebar (1280x720)" },
@@ -19,6 +20,7 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState(false);
+  const [pickedName, setPickedName] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -153,6 +155,18 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
               onChange={(e) => set("voice_id", e.target.value)}
             />
           </label>
+          <VoicePicker
+            selected={draft.voice_id}
+            onPick={(voice) => {
+              set("voice_id", voice.id);
+              setPickedName(voice.title);
+            }}
+          />
+          {pickedName && draft.voice_id !== saved?.voice_id && (
+            <p className="muted" role="status">
+              Suara "{pickedName}" dipilih. Klik "Simpan aturan" untuk memakainya.
+            </p>
+          )}
           <div className="form-actions">
             <button className="btn btn-primary" type="submit" disabled={!dirty || !draft.name.trim()}>
               Simpan aturan

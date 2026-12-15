@@ -47,6 +47,7 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::check_tools,
+            commands::list_voices,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

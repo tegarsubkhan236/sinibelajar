@@ -75,7 +75,7 @@ Four steps per project, `narration → audio → video → combine` (`model.rs` 
 | Step | Module | What it does |
 |---|---|---|
 | narration | `narration.rs`, `claude.rs` | Calls the installed `claude` CLI (`-p`, JSON schema, prompt on stdin) and writes `narration.json` (scenes: title, narration, visual). |
-| audio | `tts.rs`, `fish.rs`, `combine.rs` | One Fish Audio mp3 per scene in `audio/` (named by content hash, so unchanged scenes are reused), durations from ffprobe into `audio.json`. |
+| audio | `tts.rs`, `fish.rs`, `combine.rs` | One Fish Audio mp3 per scene (the workspace `voice_id` is picked in `VoicePicker.tsx`, which browses the public `GET /model` library without a key; an empty voice id makes Fish pick a random voice per scene) in `audio/` (named by content hash, so unchanged scenes are reused), durations from ffprobe into `audio.json`. |
 | video | `scenes.rs`, `render.rs`, `renderer/` | Claude writes one Remotion TSX per scene, `renderer` validates and test-renders it (3 attempts, then a fallback template), then renders the silent `video.mp4`. Scene length = audio duration. Built in `staging/` and swapped in only on success. |
 | combine | `combine.rs` | ffmpeg pads each audio track to its scene length, concatenates, copies the video stream and writes `final.mp4`. |
 

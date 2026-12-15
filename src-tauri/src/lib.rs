@@ -1,5 +1,7 @@
+mod claude;
 mod jobs;
 mod model;
+mod narration;
 mod pipeline;
 mod process;
 mod secrets;

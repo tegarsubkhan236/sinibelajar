@@ -118,6 +118,10 @@ impl Store {
             .collect()
     }
 
+    pub fn load_workspace(&self, ws: &str) -> Result<Workspace, String> {
+        Self::read_json(&self.workspace_dir(ws)?.join(WORKSPACE_FILE))
+    }
+
     pub fn list_workspaces(&self) -> Result<Vec<Workspace>, String> {
         let mut all: Vec<Workspace> = Self::read_children(&self.root, WORKSPACE_FILE);
         all.sort_by_key(|w| (w.name.to_lowercase(), w.id.clone()));
@@ -238,6 +242,15 @@ mod tests {
             store.load_project(&ws.id, &p.id).unwrap().name,
             "Sel: \"hidup\"?"
         );
+    }
+
+    #[test]
+    fn load_workspace_finds_by_id_and_rejects_bad_id() {
+        let (_dir, store) = store();
+        let ws = store.save_workspace(workspace("W")).unwrap();
+        assert_eq!(store.load_workspace(&ws.id).unwrap(), ws);
+        assert!(store.load_workspace("tidak-ada").is_err());
+        assert!(store.load_workspace("..").is_err());
     }
 
     #[test]

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-SiniBelajar is a Tauri 2 desktop app with a React 19 + TypeScript frontend built by Vite. It is being built task by task from the plan below; the screens and the narration, audio and video steps exist, the combine step is not wired yet.
+SiniBelajar is a Tauri 2 desktop app with a React 19 + TypeScript frontend built by Vite. It is being built task by task from the plan below; all four pipeline steps (narration, audio, video, combine) are wired.
 
 ## Planned product
 

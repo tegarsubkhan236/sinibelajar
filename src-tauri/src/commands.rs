@@ -6,7 +6,7 @@ use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
 use crate::settings::{self, Settings};
 use crate::store::Store;
-use crate::{pipeline, scenes, secrets, tts};
+use crate::{combine, pipeline, scenes, secrets, tts};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -26,6 +26,8 @@ pub struct ProjectView {
     pub dir: String,
     /// Modified time of `video.mp4` in ms; changes whenever the video is replaced.
     pub video_version: Option<u64>,
+    /// Same, for `final.mp4`.
+    pub final_version: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,6 +74,7 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
         audio,
         dir: dir.to_string_lossy().to_string(),
         video_version: file_version(&dir.join("video.mp4")),
+        final_version: file_version(&dir.join(combine::FINAL_FILE)),
     })
 }
 
@@ -113,7 +116,10 @@ pub fn finish_step(
 
 /// Steps wired to a runner so far; the others are added by later tasks.
 fn is_implemented(step: Step) -> bool {
-    matches!(step, Step::Narration | Step::Audio | Step::Video)
+    matches!(
+        step,
+        Step::Narration | Step::Audio | Step::Video | Step::Combine
+    )
 }
 
 #[tauri::command]
@@ -229,7 +235,7 @@ pub fn run_step(
                 &state.renderer_dir,
                 model,
             ),
-            _ => Err("Langkah ini belum tersedia di versi ini".to_string()),
+            Step::Combine => combine::run(&state.store, &workspace, &project, &ctx),
         };
 
         let outcome = finish_step(&state.store, &workspace, &project, step, result);

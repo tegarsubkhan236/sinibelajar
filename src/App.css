@@ -487,6 +487,10 @@ textarea {
   font-weight: 400;
 }
 
+.player + .btn {
+  margin-top: 8px;
+}
+
 .player {
   display: block;
   width: 100%;

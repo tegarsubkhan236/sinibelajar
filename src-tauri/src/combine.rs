@@ -1,7 +1,101 @@
+//! Step 4: lays the scene audio under the silent video and writes final.mp4.
+//! Also holds the ffprobe helper the audio step uses.
+
+use crate::jobs::JobCtx;
+use crate::model::AudioTrack;
 use crate::process;
-use std::path::Path;
+use crate::scenes::frames;
+use crate::store::Store;
+use crate::tts;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
+
+pub const FINAL_FILE: &str = "final.mp4";
+const FPS: f64 = 30.0;
+
+/// ffmpeg arguments that mux `video` with `audio` (file, frames of its scene).
+/// Each track is padded with silence to its scene length so later scenes never drift.
+/// The video stream is copied, not re-encoded.
+pub fn ffmpeg_args(video: &Path, audio: &[(PathBuf, u32)], out: &Path) -> Vec<String> {
+    let mut args: Vec<String> = ["-y", "-loglevel", "error", "-i"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    args.push(video.to_string_lossy().to_string());
+    let mut graph = String::new();
+    let mut labels = String::new();
+    for (i, (file, scene_frames)) in audio.iter().enumerate() {
+        args.push("-i".to_string());
+        args.push(file.to_string_lossy().to_string());
+        graph.push_str(&format!(
+            "[{n}:a]apad=whole_dur={secs:.4}[a{i}];",
+            n = i + 1,
+            secs = *scene_frames as f64 / FPS
+        ));
+        labels.push_str(&format!("[a{i}]"));
+    }
+    graph.push_str(&format!("{labels}concat=n={}:v=0:a=1[aout]", audio.len()));
+    for a in ["-filter_complex", &graph, "-map", "0:v", "-map", "[aout]"] {
+        args.push(a.to_string());
+    }
+    for a in ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"] {
+        args.push(a.to_string());
+    }
+    args.push(out.to_string_lossy().to_string());
+    args
+}
+
+pub fn run(store: &Store, ws: &str, id: &str, ctx: &JobCtx) -> Result<(), String> {
+    let dir = store.project_dir(ws, id)?;
+    let video = dir.join("video.mp4");
+    if !video.is_file() {
+        return Err("Video belum dibuat. Buat video dulu.".to_string());
+    }
+    let no_audio = || "Suara belum dibuat. Buat suara dulu.".to_string();
+    let tracks: Vec<AudioTrack> =
+        Store::read_json(&dir.join(tts::AUDIO_FILE)).map_err(|_| no_audio())?;
+    if tracks.is_empty() {
+        return Err(no_audio());
+    }
+    let audio: Vec<(PathBuf, u32)> = tracks
+        .iter()
+        .map(|t| {
+            (
+                dir.join(tts::AUDIO_DIR).join(&t.file),
+                frames(t.duration_secs),
+            )
+        })
+        .collect();
+    if let Some((missing, _)) = audio.iter().find(|(f, _)| !f.is_file()) {
+        return Err(format!(
+            "File suara hilang: {}. Buat suara ulang.",
+            missing.display()
+        ));
+    }
+
+    (ctx.progress)(0.1, "Menggabungkan video dan suara…");
+    let part = dir.join("final.part.mp4");
+    let mut cmd = process::command("ffmpeg");
+    cmd.args(ffmpeg_args(&video, &audio, &part));
+    let result = process::run(
+        cmd,
+        None,
+        &ctx.cancel,
+        Duration::from_secs(600),
+        &mut |_| {},
+    );
+    if let Err(e) = result {
+        let _ = fs::remove_file(&part);
+        return Err(e);
+    }
+    let out = dir.join(FINAL_FILE);
+    let _ = fs::remove_file(&out);
+    fs::rename(&part, &out).map_err(|e| format!("Gagal menyimpan video akhir: {e}"))?;
+    (ctx.progress)(1.0, "Video akhir selesai");
+    Ok(())
+}
 
 /// Length of an audio file in seconds, read with ffprobe.
 pub fn probe_duration(file: &Path) -> Result<f64, String> {
@@ -31,6 +125,162 @@ pub fn probe_duration(file: &Path) -> Result<f64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn make_audio(path: &Path, secs: &str) {
+        let ok = crate::process::command("ffmpeg")
+            .args([
+                "-y",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=44100:cl=mono",
+                "-t",
+                secs,
+            ])
+            .arg(path)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+    }
+
+    fn make_video(path: &Path, secs: &str) {
+        let ok = crate::process::command("ffmpeg")
+            .args([
+                "-y",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=white:s=320x180:r=30",
+                "-t",
+                secs,
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(path)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+    }
+
+    fn streams(path: &Path) -> Vec<String> {
+        let mut cmd = crate::process::command("ffprobe");
+        cmd.args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path);
+        let out = process::run(
+            cmd,
+            None,
+            &AtomicBool::new(false),
+            Duration::from_secs(30),
+            &mut |_| {},
+        )
+        .unwrap();
+        let mut found: Vec<String> = out
+            .lines()
+            .map(|l| l.trim().trim_end_matches(',').to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn pads_each_track_to_scene_length() {
+        let args = ffmpeg_args(
+            Path::new("v.mp4"),
+            &[(PathBuf::from("a.mp3"), 60), (PathBuf::from("b.mp3"), 45)],
+            Path::new("out.mp4"),
+        );
+        let text = args.join(" ");
+        assert!(text.contains("[1:a]apad=whole_dur=2.0000[a0]"), "{text}");
+        assert!(text.contains("[2:a]apad=whole_dur=1.5000[a1]"), "{text}");
+        assert!(text.contains("concat=n=2:v=0:a=1"), "{text}");
+        assert!(text.contains("-c:v copy"), "{text}");
+        assert_eq!(args.last().unwrap(), "out.mp4");
+    }
+
+    #[test]
+    fn muxed_file_has_both_streams() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = dir.path().join("v.mp4");
+        let a1 = dir.path().join("a1.mp3");
+        let a2 = dir.path().join("a2.mp3");
+        let out = dir.path().join("out.mp4");
+        make_video(&v, "3");
+        make_audio(&a1, "1");
+        make_audio(&a2, "0.9");
+        let mut cmd = process::command("ffmpeg");
+        cmd.args(ffmpeg_args(&v, &[(a1, 60), (a2, 30)], &out));
+        process::run(
+            cmd,
+            None,
+            &AtomicBool::new(false),
+            Duration::from_secs(60),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(streams(&out), vec!["audio", "video"]);
+        // Padded to 2s + 1s, not the raw 1s + 0.9s.
+        let total = probe_duration(&out).unwrap();
+        assert!((total - 3.0).abs() < 0.15, "got {total}");
+    }
+
+    #[test]
+    fn run_writes_final_next_to_the_video() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path().join("library"));
+        let ws = store
+            .save_workspace(crate::model::Workspace {
+                id: String::new(),
+                name: "W".to_string(),
+                narration_rules: String::new(),
+                visual_rules: String::new(),
+                language: "Indonesia".to_string(),
+                aspect: crate::model::Aspect::Landscape,
+                voice_id: String::new(),
+            })
+            .unwrap();
+        let p = store.create_project(&ws.id, "P").unwrap();
+        let dir = store.project_dir(&ws.id, &p.id).unwrap();
+        let ctx = JobCtx {
+            cancel: std::sync::Arc::new(AtomicBool::new(false)),
+            progress: Box::new(|_, _| {}),
+        };
+
+        let err = run(&store, &ws.id, &p.id, &ctx).unwrap_err();
+        assert!(err.contains("Video"), "{err}");
+
+        make_video(&dir.join("video.mp4"), "2");
+        fs::create_dir_all(dir.join("audio")).unwrap();
+        make_audio(&dir.join("audio/s1.mp3"), "1");
+        make_audio(&dir.join("audio/s2.mp3"), "1");
+        let tracks = vec![
+            AudioTrack {
+                file: "s1.mp3".to_string(),
+                duration_secs: 1.0,
+            },
+            AudioTrack {
+                file: "s2.mp3".to_string(),
+                duration_secs: 1.0,
+            },
+        ];
+        Store::write_json(&dir.join(tts::AUDIO_FILE), &tracks).unwrap();
+        run(&store, &ws.id, &p.id, &ctx).unwrap();
+        assert_eq!(streams(&dir.join(FINAL_FILE)), vec!["audio", "video"]);
+        assert!(!dir.join("final.part.mp4").exists());
+    }
 
     #[test]
     fn probe_reads_duration() {

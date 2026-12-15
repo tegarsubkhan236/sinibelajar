@@ -45,6 +45,7 @@ export interface ProjectView {
   audio: AudioTrack[];
   dir: string;
   video_version: number | null;
+  final_version: number | null;
 }
 
 export interface Settings {
@@ -77,7 +78,7 @@ export interface JobFinished {
 export const STEPS: Step[] = ["narration", "audio", "video", "combine"];
 
 /** Steps that the backend can run so far. Grows as each step is built. */
-export const IMPLEMENTED: Step[] = ["narration", "audio", "video"];
+export const IMPLEMENTED: Step[] = ["narration", "audio", "video", "combine"];
 
 export const api = {
   listWorkspaces: () => invoke<Workspace[]>("list_workspaces"),

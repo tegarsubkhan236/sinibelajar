@@ -1,4 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
@@ -164,6 +165,28 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                     </li>
                   ))}
                 </ol>
+              )}
+              {step === "combine" && view.final_version !== null && (
+                <>
+                  <video
+                    key={view.final_version}
+                    className="player"
+                    controls
+                    preload="metadata"
+                    src={`${convertFileSrc(`${view.dir}/final.mp4`)}?v=${view.final_version}`}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    onClick={() =>
+                      void revealItemInDir(`${view.dir}\\final.mp4`).catch((e) =>
+                        setError(errorText(e)),
+                      )
+                    }
+                  >
+                    Buka folder
+                  </button>
+                </>
               )}
               {step === "video" && view.video_version !== null && (
                 <>

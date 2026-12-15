@@ -1,5 +1,7 @@
 mod claude;
+mod combine;
 mod commands;
+mod fish;
 mod jobs;
 mod model;
 mod narration;
@@ -8,6 +10,7 @@ mod process;
 mod secrets;
 mod settings;
 mod store;
+mod tts;
 
 use commands::AppState;
 use std::path::PathBuf;

@@ -460,6 +460,38 @@ textarea {
   margin-top: 4px;
 }
 
+.tracks {
+  list-style: none;
+  margin: 4px 0 16px;
+  padding: 0;
+}
+
+.tracks li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.track-title {
+  display: flex;
+  flex-direction: column;
+  font-weight: 600;
+}
+
+.track-title small {
+  color: var(--ink-soft);
+  font-weight: 400;
+}
+
+.tracks audio {
+  height: 36px;
+  max-width: 100%;
+}
+
 /* Settings dialog */
 
 .dialog {

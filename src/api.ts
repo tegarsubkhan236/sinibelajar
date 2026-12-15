@@ -76,7 +76,7 @@ export interface JobFinished {
 export const STEPS: Step[] = ["narration", "audio", "video", "combine"];
 
 /** Steps that the backend can run so far. Grows as each step is built. */
-export const IMPLEMENTED: Step[] = ["narration"];
+export const IMPLEMENTED: Step[] = ["narration", "audio"];
 
 export const api = {
   listWorkspaces: () => invoke<Workspace[]>("list_workspaces"),

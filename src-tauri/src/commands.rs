@@ -6,13 +6,10 @@ use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
 use crate::settings::{self, Settings};
 use crate::store::Store;
-use crate::{pipeline, secrets};
+use crate::{pipeline, secrets, tts};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
-
-/// Written by the audio step (Task 6): a JSON array of `AudioTrack`.
-const AUDIO_FILE: &str = "audio.json";
 
 pub struct AppState {
     pub store: Store,
@@ -59,7 +56,7 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
     let scenes = Store::read_json::<NarrationFile>(&dir.join(narration::FILE))
         .map(|n| n.scenes)
         .unwrap_or_default();
-    let audio = Store::read_json::<Vec<AudioTrack>>(&dir.join(AUDIO_FILE)).unwrap_or_default();
+    let audio = Store::read_json::<Vec<AudioTrack>>(&dir.join(tts::AUDIO_FILE)).unwrap_or_default();
     Ok(ProjectView {
         project,
         scenes,
@@ -106,7 +103,7 @@ pub fn finish_step(
 
 /// Steps wired to a runner so far; the others are added by later tasks.
 fn is_implemented(step: Step) -> bool {
-    matches!(step, Step::Narration)
+    matches!(step, Step::Narration | Step::Audio)
 }
 
 #[tauri::command]
@@ -207,6 +204,13 @@ pub fn run_step(
         let model = Some(settings.claude_model.as_str()).filter(|m| !m.is_empty());
         let result = match step {
             Step::Narration => narration::run(&state.store, &workspace, &project, &ctx, model),
+            Step::Audio => tts::run(
+                &state.store,
+                &workspace,
+                &project,
+                &ctx,
+                &settings.tts_model,
+            ),
             _ => Err("Langkah ini belum tersedia di versi ini".to_string()),
         };
 

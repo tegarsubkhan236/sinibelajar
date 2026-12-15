@@ -1,3 +1,4 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
@@ -147,6 +148,23 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
               onRun={() => void run(step)}
               onCancel={() => void api.cancelJob()}
             >
+              {step === "audio" && view.audio.length > 0 && (
+                <ol className="tracks" aria-label="Suara per adegan">
+                  {view.audio.map((track, n) => (
+                    <li key={track.file}>
+                      <span className="track-title">
+                        {scenes[n]?.title || `Adegan ${n + 1}`}
+                        <small>{track.duration_secs.toFixed(1)} detik</small>
+                      </span>
+                      <audio
+                        controls
+                        preload="metadata"
+                        src={convertFileSrc(`${view.dir}/audio/${track.file}`)}
+                      />
+                    </li>
+                  ))}
+                </ol>
+              )}
               {step === "narration" && (
                 <>
                   <label className="field">

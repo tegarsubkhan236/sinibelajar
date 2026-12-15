@@ -28,7 +28,7 @@ const COPY: Record<Step, { title: string; hint: string; run: string; rerun: stri
   },
   video: {
     title: "Video",
-    hint: "Animasi dibuat dari narasi dan durasi suaranya.",
+    hint: "Animasi dibuat dari narasi dan durasi suaranya. Adegan yang teksnya tidak berubah dipakai ulang tanpa memanggil Claude.",
     run: "Buat video",
     rerun: "Buat ulang video",
   },

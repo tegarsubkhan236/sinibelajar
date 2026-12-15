@@ -10,6 +10,7 @@ use crate::render::{self, Job, JobScene};
 use crate::store::Store;
 use crate::tts;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -20,6 +21,7 @@ const MAX_ATTEMPTS: usize = 3;
 const VIDEO_FILE: &str = "video.mp4";
 const SCENES_DIR: &str = "scenes";
 const STAGING_DIR: &str = "staging";
+const MANIFEST_FILE: &str = "manifest.json";
 const SCHEMA: &str =
     r#"{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}"#;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(300);
@@ -92,6 +94,32 @@ pub fn generate_with_retry(
     Ok(None)
 }
 
+/// Identifies what a scene's animation was written for. The length is left out on purpose:
+/// a new voice changes it, and the animation can be rendered again at the new length.
+fn scene_hash(s: &Scene) -> String {
+    let digest = Sha256::digest(format!("{}\0{}\0{}", s.title, s.narration, s.visual).as_bytes());
+    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Code of scenes from the last successful run whose text has not changed since.
+fn reusable_code(dir: &Path, scenes: &[Scene]) -> Vec<Option<String>> {
+    let old: Vec<Option<String>> =
+        Store::read_json(&dir.join(SCENES_DIR).join(MANIFEST_FILE)).unwrap_or_default();
+    scenes
+        .iter()
+        .enumerate()
+        .map(|(i, scene)| {
+            let same = old.get(i).and_then(|h| h.as_deref()) == Some(scene_hash(scene).as_str());
+            if !same {
+                return None;
+            }
+            fs::read_to_string(dir.join(SCENES_DIR).join(scene_file(i)))
+                .ok()
+                .filter(|code| !code.trim().is_empty())
+        })
+        .collect()
+}
+
 fn scene_file(index: usize) -> String {
     format!("scene-{:02}.tsx", index + 1)
 }
@@ -112,6 +140,7 @@ fn build_in_stage(
     scenes: &[Scene],
     tracks: &[AudioTrack],
     ctx: &JobCtx,
+    reusable: &[Option<String>],
     ask_code: &mut impl FnMut(&str) -> Result<String, String>,
     check_scene: &mut impl FnMut(&JobScene) -> Result<(), String>,
     render_video: impl FnOnce(&Job) -> Result<(), String>,
@@ -122,9 +151,14 @@ fn build_in_stage(
 
     for (i, (scene, track)) in scenes.iter().zip(tracks).enumerate() {
         check_cancelled(ctx)?;
+        let verb = if matches!(reusable.get(i), Some(Some(_))) {
+            "Memakai ulang animasi"
+        } else {
+            "Menulis animasi"
+        };
         (ctx.progress)(
             0.05 + 0.75 * i as f32 / scenes.len() as f32,
-            &format!("Menulis animasi adegan {} dari {}…", i + 1, scenes.len()),
+            &format!("{verb} adegan {} dari {}…", i + 1, scenes.len()),
         );
         let n_frames = frames(track.duration_secs);
         let path = stage.join(scene_file(i));
@@ -135,6 +169,12 @@ fn build_in_stage(
             narration: scene.narration.clone(),
             duration_in_frames: n_frames,
         };
+
+        if let Some(Some(code)) = reusable.get(i) {
+            fs::write(&path, code).map_err(|e| format!("Gagal menulis adegan: {e}"))?;
+            job_scenes.push(candidate(Some(path_text)));
+            continue;
+        }
 
         let code = generate_with_retry(
             |prev| ask_code(&build_scene_input(workspace, scene, n_frames, prev)),
@@ -172,6 +212,7 @@ fn publish(
     dir: &Path,
     scene_count: usize,
     fallbacks: &[usize],
+    hashes: &[String],
 ) -> Result<(), String> {
     let io = |what: &str, e: std::io::Error| format!("{what}: {e}");
     let scenes_dir = dir.join(SCENES_DIR);
@@ -184,6 +225,13 @@ fn publish(
         fs::rename(stage.join(&name), scenes_dir.join(&name))
             .map_err(|e| io("Gagal memindahkan adegan", e))?;
     }
+    // Scenes that fell back have no code, so they get no hash and are tried again next time.
+    let manifest: Vec<Option<&String>> = hashes
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (!fallbacks.contains(&i)).then_some(h))
+        .collect();
+    Store::write_json(&scenes_dir.join(MANIFEST_FILE), &manifest)?;
     let video = dir.join(VIDEO_FILE);
     let _ = fs::remove_file(&video);
     fs::rename(stage.join(VIDEO_FILE), &video).map_err(|e| io("Gagal memindahkan video", e))
@@ -214,18 +262,21 @@ pub fn run_with(
     let _ = fs::remove_dir_all(&stage);
     fs::create_dir_all(&stage).map_err(|e| format!("Gagal membuat folder kerja: {e}"))?;
 
+    let reusable = reusable_code(&dir, &file.scenes);
+    let hashes: Vec<String> = file.scenes.iter().map(scene_hash).collect();
     let result = build_in_stage(
         &stage,
         &workspace,
         &file.scenes,
         &tracks,
         ctx,
+        &reusable,
         &mut ask_code,
         &mut check_scene,
         render_video,
     )
     .and_then(|fallbacks| {
-        publish(&stage, &dir, file.scenes.len(), &fallbacks)?;
+        publish(&stage, &dir, file.scenes.len(), &fallbacks, &hashes)?;
         let mut project = store.load_project(ws, id)?;
         project.fallback_scenes = fallbacks;
         store.save_project(ws, &project)
@@ -514,6 +565,144 @@ mod tests {
         assert!(job["scenes"][1]["file"].is_null());
         assert_eq!(job["width"], 1280);
         assert_eq!(job["height"], 720);
+    }
+
+    #[test]
+    fn rerun_reuses_unchanged_scenes_without_asking_the_ai() {
+        let (_dir, store, ws, id) = setup(&["Satu", "Dua"], &[1.0, 2.0]);
+        run_with(
+            &store,
+            &ws,
+            &id,
+            &ok_ctx(),
+            fake_ai,
+            fake_check,
+            fake_render,
+        )
+        .unwrap();
+
+        // New voice: same text, different lengths.
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        let tracks = vec![
+            AudioTrack {
+                file: "a.mp3".to_string(),
+                duration_secs: 3.0,
+            },
+            AudioTrack {
+                file: "b.mp3".to_string(),
+                duration_secs: 0.5,
+            },
+        ];
+        Store::write_json(&pdir.join(tts::AUDIO_FILE), &tracks).unwrap();
+
+        let jobs = RefCell::new(Vec::new());
+        run_with(
+            &store,
+            &ws,
+            &id,
+            &ok_ctx(),
+            |_| Err("AI tidak boleh dipanggil".to_string()),
+            |_| Err("check tidak boleh dipanggil".to_string()),
+            |job| {
+                jobs.borrow_mut().push(serde_json::to_value(job).unwrap());
+                fake_render(job)
+            },
+        )
+        .unwrap();
+        let job = &jobs.borrow()[0];
+        let frames: Vec<u64> = job["scenes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["durationInFrames"].as_u64().unwrap())
+            .collect();
+        assert_eq!(frames, vec![90, 15]);
+        assert!(
+            job["scenes"][0]["file"].is_string(),
+            "reused scene keeps its code"
+        );
+        assert!(pdir.join("scenes/scene-01.tsx").is_file());
+        assert!(pdir.join("scenes/scene-02.tsx").is_file());
+    }
+
+    #[test]
+    fn rerun_rewrites_only_scenes_whose_text_changed() {
+        let (_dir, store, ws, id) = setup(&["Satu", "Dua"], &[1.0, 2.0]);
+        run_with(
+            &store,
+            &ws,
+            &id,
+            &ok_ctx(),
+            fake_ai,
+            fake_check,
+            fake_render,
+        )
+        .unwrap();
+
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        let mut file: NarrationFile = Store::read_json(&pdir.join(narration::FILE)).unwrap();
+        file.scenes[1].narration = "Narasi baru.".to_string();
+        Store::write_json(&pdir.join(narration::FILE), &file).unwrap();
+
+        let asked = RefCell::new(Vec::new());
+        run_with(
+            &store,
+            &ws,
+            &id,
+            &ok_ctx(),
+            |input| {
+                asked.borrow_mut().push(input.to_string());
+                Ok("GOOD".to_string())
+            },
+            fake_check,
+            fake_render,
+        )
+        .unwrap();
+        let asked = asked.borrow();
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].contains("Narasi baru."));
+    }
+
+    #[test]
+    fn fallback_scenes_are_retried_on_rerun() {
+        let (_dir, store, ws, id) = setup(&["Gagal"], &[1.0]);
+        run_with(
+            &store,
+            &ws,
+            &id,
+            &ok_ctx(),
+            fake_ai,
+            fake_check,
+            fake_render,
+        )
+        .unwrap();
+        assert_eq!(
+            store.load_project(&ws, &id).unwrap().fallback_scenes,
+            vec![0]
+        );
+
+        let mut asked = 0;
+        run_with(
+            &store,
+            &ws,
+            &id,
+            &ok_ctx(),
+            |_| {
+                asked += 1;
+                Ok("GOOD".to_string())
+            },
+            fake_check,
+            fake_render,
+        )
+        .unwrap();
+        assert!(asked >= 1);
+        assert!(
+            store
+                .load_project(&ws, &id)
+                .unwrap()
+                .fallback_scenes
+                .is_empty()
+        );
     }
 
     #[test]

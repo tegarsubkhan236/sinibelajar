@@ -1,50 +1,108 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useState } from "react";
+import {
+  api,
+  onJobFinished,
+  onJobProgress,
+  type JobProgress,
+  type Step,
+  type ToolStatus,
+} from "./api";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { Library } from "./pages/Library";
+import { ProjectPage } from "./pages/ProjectPage";
+import { WorkspacePage } from "./pages/WorkspacePage";
 import "./App.css";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+export type View =
+  | { page: "library" }
+  | { page: "workspace"; ws: string }
+  | { page: "project"; ws: string; project: string };
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
+export type Go = (view: View) => void;
+
+export type StartJob = (
+  ws: string,
+  project: string,
+  step: Step,
+  prompt: string | null,
+) => Promise<void>;
+
+/** Tools the app needs today. The render engine is added when the video step exists. */
+const REQUIRED_NOW = ["claude", "node", "ffmpeg", "ffprobe"];
+
+function App() {
+  const [view, setView] = useState<View>({ page: "library" });
+  const [job, setJob] = useState<JobProgress | null>(null);
+  const [tick, setTick] = useState(0);
+  const [tools, setTools] = useState<ToolStatus[]>([]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    const unlisten = [
+      onJobProgress((e) => setJob(e)),
+      onJobFinished(() => {
+        setJob(null);
+        setTick((t) => t + 1);
+      }),
+    ];
+    return () => {
+      unlisten.forEach((p) => void p.then((f) => f()));
+    };
+  }, []);
+
+  useEffect(() => {
+    api.checkTools().then(setTools, () => undefined);
+  }, [settingsOpen]);
+
+  const startJob: StartJob = useCallback(async (ws, project, step, prompt) => {
+    // Set first: a fast failure can emit job-finished before runStep returns.
+    setJob({ workspace: ws, project, step, value: 0, message: "Memulai…" });
+    try {
+      await api.runStep(ws, project, step, prompt);
+    } catch (e) {
+      setJob(null);
+      throw e;
+    }
+  }, []);
+
+  const missing = tools.filter((t) => !t.ok && REQUIRED_NOW.includes(t.name));
 
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
+    <div className="app">
+      <header className="topbar">
+        <button className="wordmark" onClick={() => setView({ page: "library" })}>
+          SiniBelajar
+        </button>
+        <button className="btn btn-quiet" onClick={() => setSettingsOpen(true)}>
+          Pengaturan
+        </button>
+      </header>
 
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
+      {missing.length > 0 && (
+        <div className="banner" role="alert">
+          <strong>Ada alat yang belum siap.</strong>{" "}
+          {missing.map((t) => `${t.name}: ${t.hint}`).join(" ")}
+        </div>
+      )}
 
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+      <main className="page">
+        {view.page === "library" && <Library go={setView} />}
+        {view.page === "workspace" && <WorkspacePage key={view.ws} ws={view.ws} go={setView} />}
+        {view.page === "project" && (
+          <ProjectPage
+            key={view.project}
+            ws={view.ws}
+            id={view.project}
+            go={setView}
+            job={job}
+            tick={tick}
+            startJob={startJob}
+          />
+        )}
+      </main>
+
+      <SettingsDialog open={settingsOpen} tools={tools} onClose={() => setSettingsOpen(false)} />
+    </div>
   );
 }
 

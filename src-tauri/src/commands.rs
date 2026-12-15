@@ -1,0 +1,373 @@
+//! Tauri commands: thin wrappers over the store and the step runners.
+
+use crate::jobs::{JobCtx, Jobs};
+use crate::model::{AudioTrack, Project, Scene, Step, Workspace};
+use crate::narration::{self, NarrationFile};
+use crate::process::{self, ToolStatus};
+use crate::settings::{self, Settings};
+use crate::store::Store;
+use crate::{pipeline, secrets};
+use serde::Serialize;
+use std::path::PathBuf;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+/// Written by the audio step (Task 6): a JSON array of `AudioTrack`.
+const AUDIO_FILE: &str = "audio.json";
+
+pub struct AppState {
+    pub store: Store,
+    pub jobs: Jobs,
+    pub settings_path: PathBuf,
+    pub renderer_dir: PathBuf,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProjectView {
+    pub project: Project,
+    pub scenes: Vec<Scene>,
+    pub audio: Vec<AudioTrack>,
+    pub dir: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SettingsView {
+    pub tts_model: String,
+    pub claude_model: String,
+    pub has_fish_key: bool,
+}
+
+#[derive(Clone, Serialize)]
+struct Progress {
+    workspace: String,
+    project: String,
+    step: Step,
+    value: f32,
+    message: String,
+}
+
+#[derive(Clone, Serialize)]
+struct Finished {
+    workspace: String,
+    project: String,
+    step: Step,
+    error: Option<String>,
+}
+
+pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, String> {
+    let project = store.load_project(ws, id)?;
+    let dir = store.project_dir(ws, id)?;
+    let scenes = Store::read_json::<NarrationFile>(&dir.join(narration::FILE))
+        .map(|n| n.scenes)
+        .unwrap_or_default();
+    let audio = Store::read_json::<Vec<AudioTrack>>(&dir.join(AUDIO_FILE)).unwrap_or_default();
+    Ok(ProjectView {
+        project,
+        scenes,
+        audio,
+        dir: dir.to_string_lossy().to_string(),
+    })
+}
+
+/// Checks the step may run and, for narration, saves the prompt the user typed.
+pub fn begin_step(
+    store: &Store,
+    ws: &str,
+    id: &str,
+    step: Step,
+    prompt: Option<String>,
+) -> Result<(), String> {
+    let mut project = store.load_project(ws, id)?;
+    if !pipeline::can_run(&project.steps, step) {
+        return Err("Selesaikan langkah sebelumnya dulu".to_string());
+    }
+    if let (Step::Narration, Some(text)) = (step, prompt) {
+        project.prompt = text;
+        store.save_project(ws, &project)?;
+    }
+    Ok(())
+}
+
+/// Records the outcome on a freshly loaded project, so edits made meanwhile are kept.
+pub fn finish_step(
+    store: &Store,
+    ws: &str,
+    id: &str,
+    step: Step,
+    result: Result<(), String>,
+) -> Result<Project, String> {
+    let mut project = store.load_project(ws, id)?;
+    match result {
+        Ok(()) => pipeline::succeed(&mut project.steps, step),
+        Err(message) => pipeline::fail(&mut project.steps, step, message),
+    }
+    store.save_project(ws, &project)?;
+    Ok(project)
+}
+
+/// Steps wired to a runner so far; the others are added by later tasks.
+fn is_implemented(step: Step) -> bool {
+    matches!(step, Step::Narration)
+}
+
+#[tauri::command]
+pub fn list_workspaces(state: State<'_, AppState>) -> Result<Vec<Workspace>, String> {
+    state.store.list_workspaces()
+}
+
+#[tauri::command]
+pub fn save_workspace(
+    state: State<'_, AppState>,
+    workspace: Workspace,
+) -> Result<Workspace, String> {
+    state.store.save_workspace(workspace)
+}
+
+#[tauri::command]
+pub fn delete_workspace(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.store.delete_workspace(&id)
+}
+
+#[tauri::command]
+pub fn list_projects(
+    state: State<'_, AppState>,
+    workspace: String,
+) -> Result<Vec<Project>, String> {
+    state.store.list_projects(&workspace)
+}
+
+#[tauri::command]
+pub fn create_project(
+    state: State<'_, AppState>,
+    workspace: String,
+    name: String,
+) -> Result<Project, String> {
+    state.store.create_project(&workspace, &name)
+}
+
+#[tauri::command]
+pub fn delete_project(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+) -> Result<(), String> {
+    state.store.delete_project(&workspace, &project)
+}
+
+#[tauri::command]
+pub fn get_project(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+) -> Result<ProjectView, String> {
+    project_view(&state.store, &workspace, &project)
+}
+
+/// Starts a step in the background. Progress and the outcome arrive as the
+/// `job-progress` and `job-finished` events.
+#[tauri::command]
+pub fn run_step(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+    step: Step,
+    prompt: Option<String>,
+) -> Result<(), String> {
+    if !is_implemented(step) {
+        return Err("Langkah ini belum tersedia di versi ini".to_string());
+    }
+    let cancel = state.jobs.start()?;
+    if let Err(e) = begin_step(&state.store, &workspace, &project, step, prompt) {
+        state.jobs.finish();
+        return Err(e);
+    }
+
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let state = handle.state::<AppState>();
+        let progress_handle = handle.clone();
+        let (ws, pr) = (workspace.clone(), project.clone());
+        let ctx = JobCtx {
+            cancel,
+            progress: Box::new(move |value, message| {
+                let _ = progress_handle.emit(
+                    "job-progress",
+                    Progress {
+                        workspace: ws.clone(),
+                        project: pr.clone(),
+                        step,
+                        value,
+                        message: message.to_string(),
+                    },
+                );
+            }),
+        };
+
+        let settings = settings::load(&state.settings_path);
+        let model = Some(settings.claude_model.as_str()).filter(|m| !m.is_empty());
+        let result = match step {
+            Step::Narration => narration::run(&state.store, &workspace, &project, &ctx, model),
+            _ => Err("Langkah ini belum tersedia di versi ini".to_string()),
+        };
+
+        let outcome = finish_step(&state.store, &workspace, &project, step, result);
+        state.jobs.finish();
+        let error = match outcome {
+            Ok(p) => p.steps.get(step).error.clone(),
+            Err(e) => Some(e),
+        };
+        let _ = handle.emit(
+            "job-finished",
+            Finished {
+                workspace,
+                project,
+                step,
+                error,
+            },
+        );
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_job(state: State<'_, AppState>) {
+    state.jobs.cancel();
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> SettingsView {
+    let s = settings::load(&state.settings_path);
+    SettingsView {
+        tts_model: s.tts_model,
+        claude_model: s.claude_model,
+        has_fish_key: secrets::get_fish_key()
+            .map(|k| k.is_some())
+            .unwrap_or(false),
+    }
+}
+
+/// A blank or missing `fish_key` leaves the stored key unchanged.
+#[tauri::command]
+pub fn save_settings(
+    state: State<'_, AppState>,
+    tts_model: String,
+    claude_model: String,
+    fish_key: Option<String>,
+) -> Result<(), String> {
+    let new = Settings {
+        tts_model,
+        claude_model,
+    }
+    .normalized();
+    settings::save(&state.settings_path, &new)?;
+    match fish_key {
+        Some(key) if !key.trim().is_empty() => secrets::set_fish_key(&key),
+        _ => Ok(()),
+    }
+}
+
+#[tauri::command]
+pub fn check_tools(state: State<'_, AppState>) -> Vec<ToolStatus> {
+    process::check_tools(&state.renderer_dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Aspect, StepStatus, Workspace};
+
+    fn setup() -> (tempfile::TempDir, Store, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("library"));
+        let ws = store
+            .save_workspace(Workspace {
+                id: String::new(),
+                name: "W".to_string(),
+                narration_rules: String::new(),
+                visual_rules: String::new(),
+                language: "Indonesia".to_string(),
+                aspect: Aspect::Landscape,
+                voice_id: String::new(),
+            })
+            .unwrap();
+        let p = store.create_project(&ws.id, "P").unwrap();
+        (dir, store, ws.id, p.id)
+    }
+
+    #[test]
+    fn begin_rejects_locked_step() {
+        let (_dir, store, ws, id) = setup();
+        let err = begin_step(&store, &ws, &id, Step::Audio, None).unwrap_err();
+        assert!(err.contains("langkah sebelumnya"), "got {err:?}");
+    }
+
+    #[test]
+    fn begin_saves_prompt_only_for_narration() {
+        let (_dir, store, ws, id) = setup();
+        begin_step(
+            &store,
+            &ws,
+            &id,
+            Step::Narration,
+            Some("Jelaskan sel".to_string()),
+        )
+        .unwrap();
+        assert_eq!(store.load_project(&ws, &id).unwrap().prompt, "Jelaskan sel");
+
+        let mut p = store.load_project(&ws, &id).unwrap();
+        p.steps.narration.status = StepStatus::Done;
+        store.save_project(&ws, &p).unwrap();
+        begin_step(&store, &ws, &id, Step::Audio, Some("diabaikan".to_string())).unwrap();
+        assert_eq!(store.load_project(&ws, &id).unwrap().prompt, "Jelaskan sel");
+    }
+
+    #[test]
+    fn finish_success_marks_done_and_later_steps_stale() {
+        let (_dir, store, ws, id) = setup();
+        let mut p = store.load_project(&ws, &id).unwrap();
+        p.steps.audio.status = StepStatus::Done;
+        store.save_project(&ws, &p).unwrap();
+
+        let p = finish_step(&store, &ws, &id, Step::Narration, Ok(())).unwrap();
+        assert_eq!(p.steps.narration.status, StepStatus::Done);
+        assert_eq!(p.steps.audio.status, StepStatus::Stale);
+        assert_eq!(store.load_project(&ws, &id).unwrap(), p);
+    }
+
+    #[test]
+    fn finish_failure_keeps_status_and_records_error() {
+        let (_dir, store, ws, id) = setup();
+        finish_step(&store, &ws, &id, Step::Narration, Ok(())).unwrap();
+        let p = finish_step(&store, &ws, &id, Step::Narration, Err("gagal".to_string())).unwrap();
+        assert_eq!(p.steps.narration.status, StepStatus::Done);
+        assert_eq!(p.steps.narration.error.as_deref(), Some("gagal"));
+        assert_eq!(
+            store
+                .load_project(&ws, &id)
+                .unwrap()
+                .steps
+                .narration
+                .error
+                .as_deref(),
+            Some("gagal")
+        );
+    }
+
+    #[test]
+    fn project_view_reads_narration_and_audio_when_present() {
+        let (_dir, store, ws, id) = setup();
+        let view = project_view(&store, &ws, &id).unwrap();
+        assert!(view.scenes.is_empty() && view.audio.is_empty());
+
+        let dir = store.project_dir(&ws, &id).unwrap();
+        let scenes = serde_json::json!({"scenes": [{"title":"A","narration":"n","visual":"v"}]});
+        std::fs::write(dir.join("narration.json"), scenes.to_string()).unwrap();
+        let audio = serde_json::json!([{"file":"scene-01-ab.mp3","duration_secs":2.5}]);
+        std::fs::write(dir.join("audio.json"), audio.to_string()).unwrap();
+
+        let view = project_view(&store, &ws, &id).unwrap();
+        assert_eq!(view.scenes.len(), 1);
+        assert_eq!(view.audio[0].duration_secs, 2.5);
+        assert!(view.dir.ends_with(&id));
+    }
+}

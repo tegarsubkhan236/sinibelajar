@@ -165,6 +165,25 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                   ))}
                 </ol>
               )}
+              {step === "video" && view.video_version !== null && (
+                <>
+                  <video
+                    key={view.video_version}
+                    className="player"
+                    controls
+                    preload="metadata"
+                    src={`${convertFileSrc(`${view.dir}/video.mp4`)}?v=${view.video_version}`}
+                  />
+                  {project.fallback_scenes.length > 0 && (
+                    <p className="notice">
+                      Adegan{" "}
+                      {project.fallback_scenes.map((n) => n + 1).join(", ")} memakai
+                      tampilan cadangan karena animasinya gagal dibuat tiga kali.
+                      Jalankan ulang untuk mencoba lagi.
+                    </p>
+                  )}
+                </>
+              )}
               {step === "narration" && (
                 <>
                   <label className="field">

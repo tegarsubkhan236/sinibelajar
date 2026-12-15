@@ -7,6 +7,8 @@ mod model;
 mod narration;
 mod pipeline;
 mod process;
+mod render;
+mod scenes;
 mod secrets;
 mod settings;
 mod store;

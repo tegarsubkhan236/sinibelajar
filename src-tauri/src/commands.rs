@@ -6,7 +6,7 @@ use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
 use crate::settings::{self, Settings};
 use crate::store::Store;
-use crate::{pipeline, secrets, tts};
+use crate::{pipeline, scenes, secrets, tts};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -24,6 +24,8 @@ pub struct ProjectView {
     pub scenes: Vec<Scene>,
     pub audio: Vec<AudioTrack>,
     pub dir: String,
+    /// Modified time of `video.mp4` in ms; changes whenever the video is replaced.
+    pub video_version: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -50,6 +52,13 @@ struct Finished {
     error: Option<String>,
 }
 
+/// Modified time in milliseconds, or `None` when the file does not exist.
+fn file_version(path: &std::path::Path) -> Option<u64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_millis() as u64)
+}
+
 pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, String> {
     let project = store.load_project(ws, id)?;
     let dir = store.project_dir(ws, id)?;
@@ -62,6 +71,7 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
         scenes,
         audio,
         dir: dir.to_string_lossy().to_string(),
+        video_version: file_version(&dir.join("video.mp4")),
     })
 }
 
@@ -103,7 +113,7 @@ pub fn finish_step(
 
 /// Steps wired to a runner so far; the others are added by later tasks.
 fn is_implemented(step: Step) -> bool {
-    matches!(step, Step::Narration | Step::Audio)
+    matches!(step, Step::Narration | Step::Audio | Step::Video)
 }
 
 #[tauri::command]
@@ -210,6 +220,14 @@ pub fn run_step(
                 &project,
                 &ctx,
                 &settings.tts_model,
+            ),
+            Step::Video => scenes::run(
+                &state.store,
+                &workspace,
+                &project,
+                &ctx,
+                &state.renderer_dir,
+                model,
             ),
             _ => Err("Langkah ini belum tersedia di versi ini".to_string()),
         };
@@ -373,5 +391,10 @@ mod tests {
         assert_eq!(view.scenes.len(), 1);
         assert_eq!(view.audio[0].duration_secs, 2.5);
         assert!(view.dir.ends_with(&id));
+        assert_eq!(view.video_version, None);
+
+        std::fs::write(dir.join("video.mp4"), b"x").unwrap();
+        let view = project_view(&store, &ws, &id).unwrap();
+        assert!(view.video_version.is_some_and(|v| v > 0));
     }
 }

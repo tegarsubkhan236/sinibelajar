@@ -28,7 +28,7 @@ export type StartJob = (
 ) => Promise<void>;
 
 /** Tools the app needs today. The render engine is added when the video step exists. */
-const REQUIRED_NOW = ["claude", "node", "ffmpeg", "ffprobe"];
+const REQUIRED_NOW = ["claude", "node", "ffmpeg", "ffprobe", "renderer"];
 
 function App() {
   const [view, setView] = useState<View>({ page: "library" });

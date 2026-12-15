@@ -27,6 +27,7 @@ fn get(service: &str, user: &str) -> Result<Option<String>, String> {
     }
 }
 
+#[cfg(test)]
 fn delete(service: &str, user: &str) -> Result<(), String> {
     match entry(service, user)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),

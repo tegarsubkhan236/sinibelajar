@@ -5,12 +5,15 @@ use std::sync::{Arc, Mutex};
 /// (`value` 0.0..=1.0, plus a short message).
 pub struct JobCtx {
     pub cancel: Arc<AtomicBool>,
-    pub progress: Box<dyn Fn(f32, &str) + Send>,
+    pub progress: Progress,
 }
+
+pub type Progress = Box<dyn Fn(f32, &str) + Send>;
+type Slot = Mutex<Option<Arc<AtomicBool>>>;
 
 /// At most one job runs at a time across the whole app.
 #[derive(Default)]
-pub struct Jobs(Mutex<Option<Arc<AtomicBool>>>);
+pub struct Jobs(Slot);
 
 impl Jobs {
     fn slot(&self) -> std::sync::MutexGuard<'_, Option<Arc<AtomicBool>>> {

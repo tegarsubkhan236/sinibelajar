@@ -53,7 +53,7 @@ export function StepCard(p: Props) {
             <span>{p.progress?.message ?? "Memulai…"}</span>
           </div>
         )}
-        {p.error && (
+        {p.error && !p.running && (
           <p className="step-error" role="alert">
             {p.error}
           </p>

@@ -1,14 +1,53 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
+mod claude;
+mod combine;
+mod commands;
+mod fish;
+mod jobs;
+mod model;
+mod narration;
+mod pipeline;
+mod process;
+mod render;
+mod scenes;
+mod secrets;
+mod settings;
+mod store;
+mod tts;
+
+use commands::AppState;
+use std::path::PathBuf;
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            app.manage(AppState {
+                store: store::Store::new(data_dir.join("library")),
+                jobs: jobs::Jobs::default(),
+                settings_path: data_dir.join("settings.json"),
+                renderer_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("..")
+                    .join("renderer"),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_workspaces,
+            commands::save_workspace,
+            commands::delete_workspace,
+            commands::list_projects,
+            commands::create_project,
+            commands::delete_project,
+            commands::get_project,
+            commands::run_step,
+            commands::cancel_job,
+            commands::get_settings,
+            commands::save_settings,
+            commands::check_tools,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

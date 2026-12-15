@@ -1,0 +1,127 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type Aspect = "16:9" | "9:16" | "1:1";
+export type Step = "narration" | "audio" | "video" | "combine";
+export type StepStatus = "empty" | "done" | "stale";
+
+export interface Workspace {
+  id: string;
+  name: string;
+  narration_rules: string;
+  visual_rules: string;
+  language: string;
+  aspect: Aspect;
+  voice_id: string;
+}
+
+export interface StepState {
+  status: StepStatus;
+  error: string | null;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  prompt: string;
+  steps: Record<Step, StepState>;
+  fallback_scenes: number[];
+}
+
+export interface Scene {
+  title: string;
+  narration: string;
+  visual: string;
+}
+
+export interface AudioTrack {
+  file: string;
+  duration_secs: number;
+}
+
+export interface ProjectView {
+  project: Project;
+  scenes: Scene[];
+  audio: AudioTrack[];
+  dir: string;
+  video_version: number | null;
+  final_version: number | null;
+}
+
+export interface Settings {
+  tts_model: string;
+  claude_model: string;
+  has_fish_key: boolean;
+}
+
+export interface ToolStatus {
+  name: string;
+  ok: boolean;
+  hint: string;
+}
+
+export interface JobProgress {
+  workspace: string;
+  project: string;
+  step: Step;
+  value: number;
+  message: string;
+}
+
+export interface JobFinished {
+  workspace: string;
+  project: string;
+  step: Step;
+  error: string | null;
+}
+
+export const STEPS: Step[] = ["narration", "audio", "video", "combine"];
+
+/** Steps that the backend can run so far. Grows as each step is built. */
+export const IMPLEMENTED: Step[] = ["narration", "audio", "video", "combine"];
+
+export const api = {
+  listWorkspaces: () => invoke<Workspace[]>("list_workspaces"),
+  saveWorkspace: (workspace: Workspace) =>
+    invoke<Workspace>("save_workspace", { workspace }),
+  deleteWorkspace: (id: string) => invoke<void>("delete_workspace", { id }),
+  listProjects: (workspace: string) =>
+    invoke<Project[]>("list_projects", { workspace }),
+  createProject: (workspace: string, name: string) =>
+    invoke<Project>("create_project", { workspace, name }),
+  deleteProject: (workspace: string, project: string) =>
+    invoke<void>("delete_project", { workspace, project }),
+  getProject: (workspace: string, project: string) =>
+    invoke<ProjectView>("get_project", { workspace, project }),
+  runStep: (
+    workspace: string,
+    project: string,
+    step: Step,
+    prompt: string | null,
+  ) => invoke<void>("run_step", { workspace, project, step, prompt }),
+  cancelJob: () => invoke<void>("cancel_job"),
+  getSettings: () => invoke<Settings>("get_settings"),
+  saveSettings: (
+    tts_model: string,
+    claude_model: string,
+    fish_key: string | null,
+  ) =>
+    invoke<void>("save_settings", {
+      ttsModel: tts_model,
+      claudeModel: claude_model,
+      fishKey: fish_key,
+    }),
+  checkTools: () => invoke<ToolStatus[]>("check_tools"),
+};
+
+export function onJobProgress(cb: (e: JobProgress) => void): Promise<UnlistenFn> {
+  return listen<JobProgress>("job-progress", (e) => cb(e.payload));
+}
+
+export function onJobFinished(cb: (e: JobFinished) => void): Promise<UnlistenFn> {
+  return listen<JobFinished>("job-finished", (e) => cb(e.payload));
+}
+
+export function errorText(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+}

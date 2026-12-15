@@ -1,0 +1,241 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  api,
+  errorText,
+  IMPLEMENTED,
+  STEPS,
+  type JobProgress,
+  type ProjectView,
+  type Step,
+} from "../api";
+import type { Go, StartJob } from "../App";
+import { StepCard } from "../components/StepCard";
+
+const COPY: Record<Step, { title: string; hint: string; run: string; rerun: string }> = {
+  narration: {
+    title: "Narasi",
+    hint: "Tulis prompt, lalu AI menyusun adegan dan teks yang akan dibacakan.",
+    run: "Buat narasi",
+    rerun: "Buat ulang narasi",
+  },
+  audio: {
+    title: "Suara",
+    hint: "Setiap adegan dibacakan oleh Fish Audio.",
+    run: "Buat suara",
+    rerun: "Buat ulang suara",
+  },
+  video: {
+    title: "Video",
+    hint: "Animasi dibuat dari narasi dan durasi suaranya.",
+    run: "Buat video",
+    rerun: "Buat ulang video",
+  },
+  combine: {
+    title: "Gabung",
+    hint: "Video dan suara disatukan menjadi satu file.",
+    run: "Gabungkan",
+    rerun: "Gabungkan ulang",
+  },
+};
+
+interface Props {
+  ws: string;
+  id: string;
+  go: Go;
+  job: JobProgress | null;
+  /** Bumps each time a job finishes, to reload the project. */
+  tick: number;
+  startJob: StartJob;
+}
+
+export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
+  const [view, setView] = useState<ProjectView | null>(null);
+  const [wsName, setWsName] = useState("Workspace");
+  const [prompt, setPrompt] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const promptLoadedFor = useRef<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const v = await api.getProject(ws, id);
+      setView(v);
+      if (promptLoadedFor.current !== id) {
+        promptLoadedFor.current = id;
+        setPrompt(v.project.prompt);
+      }
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, [ws, id]);
+
+  useEffect(() => {
+    void load();
+  }, [load, tick]);
+
+  useEffect(() => {
+    api.listWorkspaces().then(
+      (all) => setWsName(all.find((w) => w.id === ws)?.name ?? "Workspace"),
+      () => undefined,
+    );
+  }, [ws]);
+
+  const busy = job !== null;
+
+  async function run(step: Step) {
+    setError(null);
+    try {
+      await startJob(ws, id, step, step === "narration" ? prompt : null);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  if (!view) {
+    return error ? (
+      <p className="step-error" role="alert">
+        {error}
+      </p>
+    ) : (
+      <p className="muted">Memuat…</p>
+    );
+  }
+
+  const { project, scenes } = view;
+
+  return (
+    <>
+      <nav className="crumbs" aria-label="Lokasi">
+        <button className="crumb" onClick={() => go({ page: "library" })}>
+          Semua workspace
+        </button>
+        <button className="crumb" onClick={() => go({ page: "workspace", ws })}>
+          {wsName}
+        </button>
+      </nav>
+      <h1>{project.name}</h1>
+
+      {error && (
+        <p className="step-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      <div className="sheet">
+        {STEPS.map((step, i) => {
+          const state = project.steps[step];
+          const unlocked = i === 0 || project.steps[STEPS[i - 1]].status === "done";
+          const running = job?.project === id && job.step === step;
+          const copy = COPY[step];
+          return (
+            <StepCard
+              key={step}
+              index={i + 1}
+              title={copy.title}
+              hint={copy.hint}
+              status={state.status}
+              unlocked={unlocked}
+              available={IMPLEMENTED.includes(step)}
+              busy={busy}
+              running={running}
+              progress={running ? job : null}
+              error={state.error}
+              runLabel={copy.run}
+              rerunLabel={copy.rerun}
+              runDisabledReason={
+                step === "narration" && !prompt.trim() ? "Tulis prompt dulu" : undefined
+              }
+              onRun={() => void run(step)}
+              onCancel={() => void api.cancelJob()}
+            >
+              {step === "audio" && view.audio.length > 0 && (
+                <ol className="tracks" aria-label="Suara per adegan">
+                  {view.audio.map((track, n) => (
+                    <li key={track.file}>
+                      <span className="track-title">
+                        {scenes[n]?.title || `Adegan ${n + 1}`}
+                        <small>{track.duration_secs.toFixed(1)} detik</small>
+                      </span>
+                      <audio
+                        controls
+                        preload="metadata"
+                        src={convertFileSrc(`${view.dir}/audio/${track.file}`)}
+                      />
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {step === "combine" && view.final_version !== null && (
+                <>
+                  <video
+                    key={view.final_version}
+                    className="player"
+                    controls
+                    preload="metadata"
+                    src={`${convertFileSrc(`${view.dir}/final.mp4`)}?v=${view.final_version}`}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    onClick={() =>
+                      void revealItemInDir(`${view.dir}\\final.mp4`).catch((e) =>
+                        setError(errorText(e)),
+                      )
+                    }
+                  >
+                    Buka folder
+                  </button>
+                </>
+              )}
+              {step === "video" && view.video_version !== null && (
+                <>
+                  <video
+                    key={view.video_version}
+                    className="player"
+                    controls
+                    preload="metadata"
+                    src={`${convertFileSrc(`${view.dir}/video.mp4`)}?v=${view.video_version}`}
+                  />
+                  {project.fallback_scenes.length > 0 && (
+                    <p className="notice">
+                      Adegan{" "}
+                      {project.fallback_scenes.map((n) => n + 1).join(", ")} memakai
+                      tampilan cadangan karena animasinya gagal dibuat tiga kali.
+                      Jalankan ulang untuk mencoba lagi.
+                    </p>
+                  )}
+                </>
+              )}
+              {step === "narration" && (
+                <>
+                  <label className="field">
+                    <span>Prompt narasi</span>
+                    <textarea
+                      rows={4}
+                      value={prompt}
+                      disabled={running}
+                      placeholder="Contoh: Jelaskan bagaimana tumbuhan membuat makanannya sendiri."
+                      onChange={(e) => setPrompt(e.target.value)}
+                    />
+                  </label>
+                  {scenes.length > 0 && (
+                    <ol className="scenes" aria-label="Adegan">
+                      {scenes.map((s, n) => (
+                        <li key={n}>
+                          <h4>{s.title || `Adegan ${n + 1}`}</h4>
+                          <p>{s.narration}</p>
+                          <p className="scene-visual">Visual: {s.visual}</p>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </>
+              )}
+            </StepCard>
+          );
+        })}
+      </div>
+    </>
+  );
+}

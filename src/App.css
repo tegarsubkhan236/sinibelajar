@@ -1,116 +1,586 @@
-.logo.vite:hover {
-  filter: drop-shadow(0 0 2em #747bff);
-}
+/* SiniBelajar: buku tulis sekolah. Kertas biru pucat, garis buku, satu garis margin merah. */
 
-.logo.react:hover {
-  filter: drop-shadow(0 0 2em #61dafb);
-}
 :root {
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
-
-  color: #0f0f0f;
-  background-color: #f6f6f6;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
-}
-
-.container {
-  margin: 0;
-  padding-top: 10vh;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  text-align: center;
-}
-
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: 0.75s;
-}
-
-.logo.tauri:hover {
-  filter: drop-shadow(0 0 2em #24c8db);
-}
-
-.row {
-  display: flex;
-  justify-content: center;
-}
-
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-
-a:hover {
-  color: #535bf2;
-}
-
-h1 {
-  text-align: center;
-}
-
-input,
-button {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  color: #0f0f0f;
-  background-color: #ffffff;
-  transition: border-color 0.25s;
-  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
-}
-
-button {
-  cursor: pointer;
-}
-
-button:hover {
-  border-color: #396cd8;
-}
-button:active {
-  border-color: #396cd8;
-  background-color: #e8e8e8;
-}
-
-input,
-button {
-  outline: none;
-}
-
-#greet-input {
-  margin-right: 5px;
+  --paper: #f2f5fa;
+  --paper-2: #fbfcfe;
+  --ink: #1b2a4a;
+  --ink-soft: #55617b;
+  --rule: #c7d3e8;
+  --margin: #d2493f;
+  --pencil: #f2b705;
+  --pencil-ink: #1b2a4a;
+  --done: #2e8b6a;
+  --danger: #b3261e;
+  --font-body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Bahnschrift", "Segoe UI Semibold", system-ui, sans-serif;
+  --radius: 4px;
+  color-scheme: light dark;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
+    --paper: #121a2b;
+    --paper-2: #17213a;
+    --ink: #e7edf8;
+    --ink-soft: #9aa7c2;
+    --rule: #2a3a5c;
+    --margin: #ef6a5f;
+    --done: #55c79b;
+    --danger: #ff8a80;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 15px/1.55 var(--font-body);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+
+h1 {
+  font-size: 34px;
+  line-height: 1.15;
+  margin: 8px 0 12px;
+}
+
+h2 {
+  font-size: 20px;
+}
+
+h3 {
+  font-size: 17px;
+}
+
+p {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--ink-soft);
+}
+
+/* Layout */
+
+.app {
+  min-height: 100%;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper-2);
+}
+
+.wordmark {
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  cursor: pointer;
+  font: 600 20px/1 var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.banner {
+  padding: 10px 24px;
+  background: var(--pencil);
+  color: var(--pencil-ink);
+}
+
+.page {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 28px 24px 80px;
+}
+
+.lead {
+  color: var(--ink-soft);
+  max-width: 62ch;
+  margin-bottom: 20px;
+}
+
+.empty {
+  color: var(--ink-soft);
+  padding: 20px 0;
+  max-width: 62ch;
+}
+
+.section-title {
+  margin: 40px 0 12px;
+}
+
+/* Breadcrumbs */
+
+.crumbs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.crumb {
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  cursor: pointer;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.crumb + .crumb::before {
+  content: "/";
+  margin-right: 4px;
+  color: var(--rule);
+  text-decoration: none;
+  display: inline-block;
+}
+
+.crumb:hover {
+  color: var(--ink);
+}
+
+/* Buttons */
+
+.btn {
+  border: 1px solid var(--rule);
+  background: var(--paper-2);
+  border-radius: var(--radius);
+  padding: 7px 14px;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--ink-soft);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--pencil);
+  border-color: var(--pencil);
+  color: var(--pencil-ink);
+  font-weight: 600;
+}
+
+.btn-primary:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+.btn-quiet {
+  background: none;
+  border-color: transparent;
+  color: var(--ink-soft);
+}
+
+.btn-quiet:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--rule);
+}
+
+/* Forms */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+  flex: 1;
+}
+
+.field > span {
+  font-weight: 600;
+}
+
+.field small {
+  color: var(--ink-soft);
+}
+
+.field-row {
+  display: flex;
+  gap: 16px;
+}
+
+input,
+select,
+textarea {
+  width: 100%;
+  background: var(--paper-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+}
+
+textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.inline-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.inline-form input {
+  flex: 1;
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.rules {
+  margin-top: 8px;
+  max-width: 640px;
+}
+
+.rules > h2 {
+  margin-top: 16px;
+}
+
+/* Ruled rows: lists are lines on the page, not cards */
+
+.rows {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--rule);
+}
+
+.row-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  background: none;
+  border: 0;
+  padding: 12px 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.row-title {
+  font: 600 17px/1.3 var(--font-display);
+}
+
+.row-main:hover .row-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.row-meta {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+/* The sheet: the one memorable element. Margin line, steps written beside it. */
+
+.sheet {
+  position: relative;
+  margin-top: 24px;
+  padding-left: 64px;
+}
+
+.sheet::before {
+  content: "";
+  position: absolute;
+  left: 40px;
+  top: -8px;
+  bottom: -8px;
+  width: 2px;
+  background: var(--margin);
+  opacity: 0.8;
+}
+
+.step {
+  position: relative;
+  padding: 20px 0 22px;
+  border-top: 1px solid var(--rule);
+}
+
+.step:last-child {
+  border-bottom: 1px solid var(--rule);
+}
+
+.step-mark {
+  position: absolute;
+  left: -64px;
+  top: 18px;
+  width: 36px;
+  text-align: center;
+  font: 600 20px/1.2 var(--font-display);
+  color: var(--ink-soft);
+  background: var(--paper);
+}
+
+.step-done .step-mark {
+  color: var(--done);
+}
+
+.step-running .step-mark {
+  color: var(--ink);
+}
+
+.step-locked > .step-body > .step-head h3,
+.step-locked > .step-body > .step-hint {
+  color: var(--ink-soft);
+}
+
+.step-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.step-status {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.step-done .step-status {
+  color: var(--done);
+}
+
+.step-stale .step-status {
+  color: var(--margin);
+}
+
+.step-hint {
+  color: var(--ink-soft);
+  margin: 2px 0 14px;
+  max-width: 62ch;
+}
+
+.step-actions {
+  margin-top: 4px;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+}
+
+.step-error {
+  color: var(--danger);
+  margin: 8px 0;
+  max-width: 70ch;
+  white-space: pre-wrap;
+}
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0 12px;
+}
+
+.progress progress {
+  width: 260px;
+  height: 6px;
+  accent-color: var(--ink);
+}
+
+.scenes {
+  list-style: none;
+  margin: 4px 0 16px;
+  padding: 0;
+}
+
+.scenes li {
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+  max-width: 70ch;
+}
+
+.scenes h4 {
+  font-size: 15px;
+  margin-bottom: 2px;
+}
+
+.scene-visual {
+  color: var(--ink-soft);
+  font-style: italic;
+  font-size: 13px;
+  margin-top: 4px;
+}
+
+.tracks {
+  list-style: none;
+  margin: 4px 0 16px;
+  padding: 0;
+}
+
+.tracks li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.track-title {
+  display: flex;
+  flex-direction: column;
+  font-weight: 600;
+}
+
+.track-title small {
+  color: var(--ink-soft);
+  font-weight: 400;
+}
+
+.player + .btn {
+  margin-top: 8px;
+}
+
+.player {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  background: #000;
+  border-radius: 4px;
+}
+
+.notice {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--pencil);
+  color: var(--ink-soft);
+  font-size: 0.9em;
+}
+
+.tracks audio {
+  height: 36px;
+  max-width: 100%;
+}
+
+/* Settings dialog */
+
+.dialog {
+  width: min(560px, calc(100vw - 32px));
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--ink-soft);
+  border-radius: var(--radius);
+  padding: 24px;
+}
+
+.dialog::backdrop {
+  background: rgb(10 16 30 / 0.5);
+}
+
+.dialog h2 {
+  margin-bottom: 16px;
+}
+
+.dialog-sub {
+  margin: 8px 0;
+  font-size: 15px;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.tools {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.tools li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.tool-ok span:last-child {
+  color: var(--done);
+}
+
+.tool-missing span:last-child {
+  color: var(--danger);
+  text-align: right;
+}
+
+@media (max-width: 640px) {
+  .field-row {
+    flex-direction: column;
+    gap: 0;
   }
 
-  a:hover {
-    color: #24c8db;
+  .page {
+    padding: 20px 16px 64px;
   }
+}
 
-  input,
-  button {
-    color: #ffffff;
-    background-color: #0f0f0f98;
-  }
-  button:active {
-    background-color: #0f0f0f69;
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
   }
 }

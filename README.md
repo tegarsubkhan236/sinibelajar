@@ -1,7 +1,48 @@
-# Tauri + React + Typescript
+# SiniBelajar
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+Aplikasi desktop (Windows) untuk membuat video animasi edukasi. Anda hanya menulis prompt narasi; aplikasi menyusun adegan, membuat suara, menganimasikan, lalu menggabungkannya menjadi satu video.
 
-## Recommended IDE Setup
+## Cara kerja
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+1. **Workspace** menyimpan aturan prompt (narasi, gaya visual, bahasa, rasio video, suara). Setiap **project** di dalamnya memakai aturan itu.
+2. Di project, jalankan empat langkah berurutan:
+   1. **Narasi**: Claude menyusun adegan dari prompt Anda.
+   2. **Suara**: Fish Audio membacakan tiap adegan.
+   3. **Video**: Claude menulis animasi (kode Remotion) per adegan, lalu dirender di komputer ini. Durasi tiap adegan mengikuti suaranya.
+   4. **Gabung**: ffmpeg menyatukan video dan suara menjadi `final.mp4`.
+3. Hasil: video 720p, 30 fps (16:9, 9:16 atau 1:1).
+
+Mengubah langkah sebelumnya menandai langkah sesudahnya "usang" sampai dijalankan ulang.
+
+## Yang dibutuhkan
+
+- Windows 10/11 dengan WebView2.
+- [Node.js](https://nodejs.org/) 18 atau lebih baru, [Rust](https://rustup.rs/), dan [ffmpeg](https://ffmpeg.org/) (`ffmpeg` dan `ffprobe` ada di PATH).
+- [Claude Code](https://claude.com/claude-code) terpasang dan sudah login (`claude` ada di PATH). Narasi dan animasi memakai pemakaian akun itu.
+- API key [Fish Audio](https://fish.audio/). Isi lewat **Pengaturan**; disimpan di Windows Credential Manager, tidak pernah ditulis ke file proyek.
+
+## Menjalankan
+
+```sh
+npm install
+cd renderer && npm install && cd ..   # unduhan pertama termasuk Chrome untuk Remotion
+npm run tauri dev
+```
+
+Aplikasi memeriksa semua alat itu saat dibuka dan menampilkan yang kurang di **Pengaturan**.
+
+`npm run tauri build` membuat installer. Folder `renderer/` dibaca dari folder repo ini, jadi jangan dipindahkan setelah build.
+
+## Data
+
+Semua project disimpan sebagai file biasa di `%APPDATA%\com.tegarsubkhan236.sinibelajar\library\<workspace>\<project>\`: `narration.json`, `audio/`, `video.mp4`, `final.mp4`.
+
+## Tes
+
+```sh
+cd src-tauri && cargo test && cargo clippy
+cd renderer && node --test
+npm run build
+```
+
+Panduan untuk pengembang ada di `CLAUDE.md`; rancangan dan rencana di `docs/superpowers/`.

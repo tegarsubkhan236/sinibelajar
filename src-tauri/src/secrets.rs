@@ -1,0 +1,73 @@
+//! API keys live in the Windows Credential Manager only.
+//! Error messages never include the key itself.
+
+const SERVICE: &str = "sinibelajar";
+const FISH_USER: &str = "fish-audio";
+
+fn entry(service: &str, user: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(service, user)
+        .map_err(|e| format!("Gagal mengakses penyimpanan kredensial: {e}"))
+}
+
+fn set(service: &str, user: &str, key: &str) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("API key tidak boleh kosong".to_string());
+    }
+    entry(service, user)?
+        .set_password(key)
+        .map_err(|e| format!("Gagal menyimpan API key: {e}"))
+}
+
+fn get(service: &str, user: &str) -> Result<Option<String>, String> {
+    match entry(service, user)?.get_password() {
+        Ok(key) => Ok(Some(key)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(format!("Gagal membaca API key: {e}")),
+    }
+}
+
+fn delete(service: &str, user: &str) -> Result<(), String> {
+    match entry(service, user)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("Gagal menghapus API key: {e}")),
+    }
+}
+
+pub fn set_fish_key(key: &str) -> Result<(), String> {
+    set(SERVICE, FISH_USER, key)
+}
+
+pub fn get_fish_key() -> Result<Option<String>, String> {
+    get(SERVICE, FISH_USER)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SERVICE: &str = "sinibelajar-test";
+    const USER: &str = "unit-test";
+    const BLANK_USER: &str = "unit-test-blank";
+
+    #[test]
+    fn missing_key_is_none_then_round_trips() {
+        delete(SERVICE, USER).unwrap();
+        assert_eq!(get(SERVICE, USER).unwrap(), None);
+
+        set(SERVICE, USER, "kunci-satu").unwrap();
+        assert_eq!(get(SERVICE, USER).unwrap().as_deref(), Some("kunci-satu"));
+
+        set(SERVICE, USER, "kunci-dua").unwrap();
+        assert_eq!(get(SERVICE, USER).unwrap().as_deref(), Some("kunci-dua"));
+
+        delete(SERVICE, USER).unwrap();
+        assert_eq!(get(SERVICE, USER).unwrap(), None);
+    }
+
+    #[test]
+    fn blank_key_is_rejected() {
+        assert!(set(SERVICE, BLANK_USER, "   ").is_err());
+        assert_eq!(get(SERVICE, BLANK_USER).unwrap(), None);
+    }
+}

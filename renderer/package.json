@@ -1,0 +1,20 @@
+{
+  "name": "sinibelajar-renderer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.550",
+    "@remotion/renderer": "4.0.550",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "remotion": "4.0.550",
+    "typescript": "~6.0.3"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.8"
+  }
+}

@@ -1,0 +1,210 @@
+// Checks AI-written scene code before it is bundled.
+// This is a filter that catches the usual ways a scene could reach outside itself
+// (files, network, globals, dynamic code). It is not a security sandbox.
+
+import ts from "typescript";
+
+const ALLOWED_MODULES = new Set(["react", "remotion"]);
+
+// Remotion exports that load files or run code outside the scene.
+const BLOCKED_REMOTION = new Set([
+  "Img",
+  "Audio",
+  "Video",
+  "OffthreadVideo",
+  "IFrame",
+  "Html5Audio",
+  "Html5Video",
+  "AnimatedImage",
+  "staticFile",
+  "delayRender",
+  "continueRender",
+]);
+
+const BLOCKED_IDENTIFIERS = new Set([
+  "fetch",
+  "XMLHttpRequest",
+  "WebSocket",
+  "EventSource",
+  "Worker",
+  "SharedWorker",
+  "importScripts",
+  "process",
+  "window",
+  "document",
+  "globalThis",
+  "global",
+  "self",
+  "parent",
+  "top",
+  "eval",
+  "Function",
+  "require",
+  "localStorage",
+  "sessionStorage",
+  "indexedDB",
+]);
+
+const BLOCKED_PROPERTIES = new Set(["constructor", "__proto__"]);
+
+const BLOCKED_TAGS = new Set([
+  "img",
+  "iframe",
+  "script",
+  "video",
+  "audio",
+  "source",
+  "link",
+  "object",
+  "embed",
+  "image",
+]);
+
+const HTTP_URL = /https?:\/\/(?!www\.w3\.org\/)/i;
+const CSS_PROTOCOL_RELATIVE_URL = /url\(\s*['"]?\s*\/\//i;
+const STARTS_PROTOCOL_RELATIVE = /^\s*\/\//;
+
+/** True when `node` is only a name (a.window, {window: 1}, <div window=...>), not a reference. */
+function isPropertyNameOnly(node) {
+  const p = node.parent;
+  if (!p) return false;
+  switch (p.kind) {
+    case ts.SyntaxKind.PropertyAccessExpression:
+      return p.name === node;
+    case ts.SyntaxKind.PropertyAssignment:
+    case ts.SyntaxKind.PropertyDeclaration:
+    case ts.SyntaxKind.PropertySignature:
+    case ts.SyntaxKind.MethodDeclaration:
+    case ts.SyntaxKind.MethodSignature:
+    case ts.SyntaxKind.EnumMember:
+    case ts.SyntaxKind.JsxAttribute:
+      return p.name === node;
+    case ts.SyntaxKind.BindingElement:
+      return p.propertyName === node;
+    case ts.SyntaxKind.QualifiedName:
+      return p.right === node;
+    default:
+      return false;
+  }
+}
+
+function hasDefaultExport(sf) {
+  return sf.statements.some((s) => {
+    if (ts.isExportAssignment(s)) return !s.isExportEquals;
+    if (ts.isExportDeclaration(s) && !s.moduleSpecifier && s.exportClause && ts.isNamedExports(s.exportClause)) {
+      return s.exportClause.elements.some((e) => e.name.text === "default");
+    }
+    const mods = ts.canHaveModifiers(s) ? ts.getModifiers(s) : undefined;
+    return (
+      !!mods &&
+      mods.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
+      mods.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)
+    );
+  });
+}
+
+/** Returns a list of problems in Indonesian; an empty list means the scene may be bundled. */
+export function validateScene(source) {
+  const transpiled = ts.transpileModule(source, {
+    fileName: "Scene.tsx",
+    reportDiagnostics: true,
+    compilerOptions: {
+      jsx: ts.JsxEmit.ReactJSX,
+      target: ts.ScriptTarget.ES2020,
+      module: ts.ModuleKind.ESNext,
+    },
+  });
+  const syntax = (transpiled.diagnostics ?? []).filter((d) => d.category === ts.DiagnosticCategory.Error);
+  if (syntax.length > 0) {
+    return syntax.map((d) => {
+      const line = d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start).line + 1 : 0;
+      return `Kode tidak valid${line ? ` (baris ${line})` : ""}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`;
+    });
+  }
+
+  const sf = ts.createSourceFile("Scene.tsx", source, ts.ScriptTarget.ES2020, true, ts.ScriptKind.TSX);
+  const problems = [];
+  const report = (node, text) => {
+    const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+    problems.push(`Baris ${line}: ${text}`);
+  };
+
+  const checkText = (node, text) => {
+    if (HTTP_URL.test(text) || CSS_PROTOCOL_RELATIVE_URL.test(text) || STARTS_PROTOCOL_RELATIVE.test(text)) {
+      report(node, `URL luar tidak boleh dipakai: "${text.slice(0, 60)}"`);
+    }
+  };
+
+  const visit = (node) => {
+    switch (node.kind) {
+      case ts.SyntaxKind.ImportDeclaration: {
+        const module = node.moduleSpecifier.text;
+        if (!ALLOWED_MODULES.has(module)) {
+          report(node, `Impor dari "${module}" tidak boleh. Hanya react dan remotion.`);
+        } else if (module === "remotion" && node.importClause?.namedBindings) {
+          const bindings = node.importClause.namedBindings;
+          if (ts.isNamespaceImport(bindings)) {
+            report(node, `Impor namespace dari "remotion" tidak boleh. Sebutkan nama yang dipakai.`);
+          } else {
+            for (const el of bindings.elements) {
+              const name = (el.propertyName ?? el.name).text;
+              if (BLOCKED_REMOTION.has(name)) report(el, `"${name}" dari remotion tidak boleh dipakai.`);
+            }
+          }
+        }
+        return; // the module specifier string needs no further checks
+      }
+      case ts.SyntaxKind.ImportEqualsDeclaration:
+        report(node, `"import = require" tidak boleh dipakai.`);
+        return;
+      case ts.SyntaxKind.ExportDeclaration:
+        if (node.moduleSpecifier) {
+          report(node, `"export ... from" tidak boleh dipakai.`);
+          return;
+        }
+        break;
+      case ts.SyntaxKind.CallExpression:
+        if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+          report(node, `import() dinamis tidak boleh dipakai.`);
+        }
+        break;
+      case ts.SyntaxKind.Identifier:
+        if (BLOCKED_IDENTIFIERS.has(node.text) && !isPropertyNameOnly(node)) {
+          report(node, `"${node.text}" tidak boleh dipakai.`);
+        }
+        break;
+      case ts.SyntaxKind.PropertyAccessExpression:
+        if (BLOCKED_PROPERTIES.has(node.name.text)) {
+          report(node, `Akses ke "${node.name.text}" tidak boleh dipakai.`);
+        }
+        break;
+      case ts.SyntaxKind.ElementAccessExpression:
+        if (ts.isStringLiteralLike(node.argumentExpression) && BLOCKED_PROPERTIES.has(node.argumentExpression.text)) {
+          report(node, `Akses ke "${node.argumentExpression.text}" tidak boleh dipakai.`);
+        }
+        break;
+      case ts.SyntaxKind.JsxOpeningElement:
+      case ts.SyntaxKind.JsxSelfClosingElement: {
+        const tag = node.tagName.getText(sf);
+        if (BLOCKED_TAGS.has(tag)) report(node, `Elemen <${tag}> tidak boleh dipakai.`);
+        break;
+      }
+      case ts.SyntaxKind.StringLiteral:
+      case ts.SyntaxKind.NoSubstitutionTemplateLiteral:
+      case ts.SyntaxKind.TemplateHead:
+      case ts.SyntaxKind.TemplateMiddle:
+      case ts.SyntaxKind.TemplateTail:
+        checkText(node, node.text);
+        break;
+      default:
+        break;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+
+  if (!hasDefaultExport(sf)) {
+    problems.push("Tidak ada default export. Adegan harus berupa `export default function Scene()`.");
+  }
+  return problems;
+}

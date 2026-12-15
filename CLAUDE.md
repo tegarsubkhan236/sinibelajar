@@ -42,7 +42,16 @@ cargo clippy
 cargo fmt
 ```
 
-No JS test runner or JS linter is configured, and there are no tests yet. TypeScript linting is limited to the compiler's `strict`, `noUnusedLocals` and `noUnusedParameters`.
+The frontend has no test runner or linter; TypeScript checking is limited to `strict`, `noUnusedLocals` and `noUnusedParameters`.
+
+The render engine in `renderer/` is a separate Node project (Remotion, scene validator):
+
+```sh
+cd renderer && npm install
+node --test                                  # all; render.test.mjs really renders (first run downloads Chrome)
+node --test validate.test.mjs                # fast, validator only
+node render.mjs <check|render> <job.json>    # how the Rust side calls it; see the header of render.mjs
+```
 
 ## Architecture
 

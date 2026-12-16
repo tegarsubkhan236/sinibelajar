@@ -853,21 +853,8 @@ if (mode === 'success') {
 
         let film = "live-test";
         let film_dir = home.join("films").join(film);
-        let input = film_dir.join("input");
-        std::fs::create_dir_all(&input).unwrap();
-        let tone = input.join("scene-1.mp3");
-        let made = process::command("ffmpeg")
-            .args(["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=6"])
-            .arg(&tone)
-            .output()
-            .unwrap();
-        assert!(made.status.success(), "ffmpeg could not make the tone");
-
-        let scenes = [(
-            "scene-1.mp3".to_string(),
-            6.0,
-            "Air menguap dari laut.".to_string(),
-        )];
+        std::fs::create_dir_all(&film_dir).unwrap();
+        let scenes = [(6.0, "Air menguap dari laut.".to_string())];
         let prompt = crate::lemo_prompt::build(&crate::lemo_prompt::PromptInput {
             style: "whiteboard",
             topic: "Siklus air",

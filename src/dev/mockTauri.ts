@@ -146,7 +146,7 @@ function view(p: Project): ProjectView {
           },
     upload_options: { privacy: "private", publish_at: null, synthetic: true },
     youtube_video: null,
-    video_engine: "remotion",
+    video_engine: PROJECTS.ws3.some((x) => x.id === p.id) ? "lemo" : "remotion",
     lemo_run: null,
   };
 }

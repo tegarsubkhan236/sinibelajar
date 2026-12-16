@@ -7,6 +7,7 @@ import {
   projectStatus,
   sortByAttention,
   stepsDone,
+  usedSteps,
 } from "./pipeline.ts";
 
 const ORDER = ["narration", "audio", "video", "combine", "caption", "upload"];
@@ -126,4 +127,24 @@ test("durasi m:ss membulatkan total dulu", () => {
   assert.equal(formatDuration(119.6), "2:00");
   assert.equal(formatDuration(72), "1:12");
   assert.equal(formatDuration(5.2), "0:05");
+});
+
+test("tanpa suara (Lemo): suara dan gabung dilewati", () => {
+  // narasi, suara, video, gabung, caption, unggah
+  const p = proj(["done", "empty", "done", "empty", "done", "done"]);
+  assert.deepEqual(pipelineCells(p, null, true), ["done", "skip", "done", "skip", "done", "done"]);
+  assert.equal(stepsDone(p, true), 4);
+  assert.equal(projectStatus(p, null, true).label, "Terunggah");
+  assert.equal(projectStatus(p, null).label, "Terunggah", "unggah selesai berarti terunggah");
+  assert.equal(initialStep(proj(["done"]), null, true), "video");
+  assert.deepEqual(usedSteps(true), ["narration", "video", "caption", "upload"]);
+  // Suara lama yang usang tidak membuat project Lemo "perlu dibuat ulang".
+  const old = proj(["done", "stale", "done", "stale", "done"]);
+  assert.equal(projectStatus(old, null, true).label, "Siap diunggah");
+});
+
+test("pratinjau tanpa suara memakai video akhir dari langkah video", () => {
+  const p = proj(["done", "empty", "done", "empty"]);
+  assert.equal(previewFile(p, { final: 2, video: 1 }, true), "final");
+  assert.equal(previewFile(p, { final: 2, video: 1 }), "video");
 });

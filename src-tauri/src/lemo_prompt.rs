@@ -8,8 +8,9 @@ pub struct PromptInput<'a> {
     pub language: &'a str,
     /// Free text from the workspace; guidance only, the style guide wins.
     pub direction_notes: &'a str,
-    /// Per scene: audio file name (in `films/<film_name>/input/`), seconds, spoken text.
-    pub scenes: &'a [(String, f64, String)],
+    /// Per scene: seconds on screen, and the scene's narration text. There is no voice: the
+    /// film is silent apart from its sound effects, so the text is shown on screen.
+    pub scenes: &'a [(f64, String)],
     pub size: (u32, u32),
     /// Folder name under `films/`; the film is built only there.
     pub film_name: &'a str,
@@ -25,7 +26,7 @@ fn quoted(text: &str) -> String {
 pub fn build(input: &PromptInput) -> String {
     let film = input.film_name;
     let (w, h) = input.size;
-    let total: f64 = input.scenes.iter().map(|(_, secs, _)| secs).sum();
+    let total: f64 = input.scenes.iter().map(|(secs, _)| secs).sum();
     let mut p = String::new();
     p.push_str("Read AGENTS.md in this folder and follow it (it is the Lemo-Opuscar library; this folder is the library root, dependencies are already installed: Node packages, headless browser, Python core tier in .venv).\n\n");
     p.push_str("This is a non-interactive run: nobody can answer questions, so do not ask any; pick sensible defaults and keep going. The brief is already complete:\n\n");
@@ -38,24 +39,20 @@ pub fn build(input: &PromptInput) -> String {
         "- Language: {} for everything on screen.\n",
         input.language
     ));
-    p.push_str("- Voice: use MY OWN recording, do not generate any TTS. One audio file per scene, played back to back with no gap:\n");
-    for (i, (file, secs, text)) in input.scenes.iter().enumerate() {
-        p.push_str(&format!(
-            "  {}. films/{film}/input/{file} ({secs:.2} s): {}\n",
-            i + 1,
-            quoted(text)
-        ));
+    p.push_str("- No voice-over: the film has no narration audio and none must be generated (no TTS). Show each scene's text on screen, readable and in the language above, so the viewer gets the whole lesson from the picture. Scenes play back to back with no gap:\n");
+    for (i, (secs, text)) in input.scenes.iter().enumerate() {
+        p.push_str(&format!("  {}. ({secs:.2} s): {}\n", i + 1, quoted(text)));
     }
     p.push_str(&format!(
-        "  The film must be exactly as long as the narration ({total:.2} seconds in total) and each scene's visuals must match its sentence in time.\n"
+        "  The film must be exactly {total:.2} seconds long in total, and each scene's text must stay on screen for its whole scene.\n"
     ));
     p.push_str(&format!("- Size: {w}x{h}, 30 fps.\n"));
     p.push_str("- No music (skip the score entirely to save time); a few simple sound effects are fine. No storyboard stop. No subtitles needed beyond what the style itself shows on screen.\n");
     p.push_str(&format!(
-        "- Sound effects: besides whatever is in final.mp4, also write the effects you made as their own track, films/{film}/sfx.wav: only the sound effects (no voice, no music), the same length and timeline as the film, with silence between effects. The app mixes this track under its own voice. If the film has no sound effects, skip this file.\n"
+        "- Sound effects: besides whatever is in final.mp4, also write the effects you made as their own track, films/{film}/sfx.wav: only the sound effects (no voice, no music), the same length and timeline as the film, with silence between effects. The app puts this track under the film. If the film has no sound effects, skip this file.\n"
     ));
     p.push_str(&format!(
-        "- Final deliverable: films/{film}/final.mp4 (the narration does not have to be mixed in: the app adds the voice itself, so a silent picture is fine).\n"
+        "- Final deliverable: films/{film}/final.mp4 (no voice; the picture is what counts, the app adds the effects track itself).\n"
     ));
     if !input.direction_notes.trim().is_empty() {
         p.push_str(&format!(
@@ -80,7 +77,7 @@ mod tests {
             topic: "t",
             language: "Indonesia",
             direction_notes: "",
-            scenes: &[("a.mp3".to_string(), 1.0, "x".to_string())],
+            scenes: &[(1.0, "x".to_string())],
             size: (1280, 720),
             film_name: "film-1",
         });
@@ -89,22 +86,14 @@ mod tests {
         assert!(text.contains("no music"), "{text}");
     }
 
-    fn scenes() -> Vec<(String, f64, String)> {
+    fn scenes() -> Vec<(f64, String)> {
         vec![
-            (
-                "scene1.mp3".to_string(),
-                5.208,
-                "Pernahkah kamu bertanya?".to_string(),
-            ),
-            (
-                "scene2.mp3".to_string(),
-                7.656,
-                "Jawabannya adalah gravitasi.".to_string(),
-            ),
+            (5.208, "Pernahkah kamu bertanya?".to_string()),
+            (7.656, "Jawabannya adalah gravitasi.".to_string()),
         ]
     }
 
-    fn input<'a>(scenes: &'a [(String, f64, String)], notes: &'a str) -> PromptInput<'a> {
+    fn input<'a>(scenes: &'a [(f64, String)], notes: &'a str) -> PromptInput<'a> {
         PromptInput {
             style: "whiteboard",
             topic: "Kenapa bola menggelinding?",
@@ -120,8 +109,10 @@ mod tests {
     fn prompt_names_every_scene_with_duration_and_text() {
         let s = scenes();
         let p = build(&input(&s, ""));
-        assert!(p.contains("films/film-1/input/scene1.mp3"), "{p}");
-        assert!(p.contains("films/film-1/input/scene2.mp3"), "{p}");
+        assert!(!p.contains("input/"), "no audio files are handed over: {p}");
+        assert!(p.contains("No voice-over"), "{p}");
+        assert!(p.contains("on screen"), "{p}");
+        assert!(!p.contains("MY OWN recording"), "{p}");
         assert!(p.contains("5.21 s"), "{p}");
         assert!(p.contains("7.66 s"), "{p}");
         assert!(p.contains("\"Pernahkah kamu bertanya?\""), "{p}");
@@ -171,11 +162,7 @@ mod tests {
 
     #[test]
     fn quotes_in_narration_are_escaped() {
-        let s = vec![(
-            "scene1.mp3".to_string(),
-            3.0,
-            "Dia berkata \"halo\" lalu pergi.".to_string(),
-        )];
+        let s = vec![(3.0, "Dia berkata \"halo\" lalu pergi.".to_string())];
         let p = build(&input(&s, ""));
         assert!(p.contains(r#""Dia berkata \"halo\" lalu pergi.""#), "{p}");
     }

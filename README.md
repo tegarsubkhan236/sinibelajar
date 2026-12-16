@@ -24,7 +24,9 @@ Untuk gaya yang dipilih, Claude membaca panduan gaya, contoh adegan, dan skill R
 
 ## Mode Lemo (sinematik)
 
-Di pengaturan workspace, **Mesin video** bisa diganti dari "Cepat (Remotion)" ke "Sinematik (Lemo)". Pada mode Lemo, Claude menulis dan menjalankan animasi sungguhan (canvas, WebGL) memakai pustaka [lemo-opuscar](https://github.com/lemomo-ai/lemo-opuscar), lalu menyatukannya dengan suara Anda. Hasilnya jauh lebih hidup daripada SVG/CSS, tetapi lambat dan memakan kredit Claude.
+Di pengaturan workspace, **Mesin video** bisa diganti dari "Cepat (Remotion)" ke "Sinematik (Lemo)". Pada mode Lemo, Claude menulis dan menjalankan animasi sungguhan (canvas, WebGL) memakai pustaka [lemo-opuscar](https://github.com/lemomo-ai/lemo-opuscar), tanpa suara. Hasilnya jauh lebih hidup daripada SVG/CSS, tetapi lambat dan memakan kredit Claude.
+
+- **Tanpa suara:** project di workspace Lemo tidak memakai langkah **Suara** dan **Gabung**. Teks narasi tampil di layar, dan tiap adegan berlangsung selama waktu membacanya (2,5 kata per detik ditambah jeda 1 detik, paling sedikit 3 detik). Langkah video langsung membuat video akhir, dengan efek suara film bila ada, lalu Anda bisa lanjut ke caption dan unggah.
 
 - **Biaya dan waktu:** uji coba film 20 detik memakan sekitar 13 menit dan $2,26. Video yang lebih panjang bisa jauh lebih mahal. Batas biaya per video diatur di Pengaturan (bawaan $10); Claude berhenti bila batas tercapai. Proses tidak bisa dijeda, hanya dibatalkan.
 - **Yang dibutuhkan selain di atas:** Git for Windows (`git` dan `sh`), Node.js 20+, ffmpeg 7+, dan Python 3.11+ atau `uv`. Pasang pustaka Lemo dari **Pengaturan > Mode Lemo**; semuanya masuk ke satu folder di samping `settings.json`, tidak ada yang dipasang ke seluruh sistem.

@@ -52,6 +52,15 @@ impl Workspace {
     pub fn uses_lemo(&self) -> bool {
         self.video_engine == ENGINE_LEMO
     }
+
+    /// A Lemo film has no voice, so its projects skip the audio and combine steps.
+    pub fn flow(&self) -> crate::pipeline::Flow {
+        if self.uses_lemo() {
+            crate::pipeline::Flow::Voiceless
+        } else {
+            crate::pipeline::Flow::WithVoice
+        }
+    }
 }
 
 fn remotion_engine() -> String {

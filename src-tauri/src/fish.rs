@@ -7,7 +7,7 @@ use std::time::Duration;
 
 const URL: &str = "https://api.fish.audio/v1/tts";
 const MODELS_URL: &str = "https://api.fish.audio/model";
-const PAGE_SIZE: u32 = 12;
+const PAGE_SIZE: u32 = 5;
 const ATTEMPTS: u64 = 3;
 
 /// JSON body for one scene. `reference_id` (the voice) is left out when blank.
@@ -140,13 +140,22 @@ pub fn parse_voices(reply: &Value) -> Result<VoicePage, String> {
 /// Searches the public voice library (no API key needed). `language` is a code such as
 /// "id" or "en"; blank means any. `page` starts at 1.
 pub fn list_voices(query: &str, language: &str, page: u32) -> Result<VoicePage, String> {
+    list_voices_from(MODELS_URL, query, language, page)
+}
+
+fn list_voices_from(
+    url: &str,
+    query: &str,
+    language: &str,
+    page: u32,
+) -> Result<VoicePage, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(30)))
         .build()
         .into();
     let mut request = agent
-        .get(MODELS_URL)
+        .get(url)
         .query("page_size", PAGE_SIZE.to_string())
         .query("page_number", page.max(1).to_string())
         .query("sort_by", "score");
@@ -198,6 +207,26 @@ mod tests {
         assert_eq!(page.voices[0].likes, 7);
         assert_eq!(page.voices[1].title, "def", "falls back to the id");
         assert_eq!(page.voices[1].sample_url, None);
+    }
+
+    #[test]
+    fn list_voices_asks_for_five_per_page() {
+        use crate::testserver::{Reply, serve};
+        use std::sync::{Arc, Mutex};
+        let seen = Arc::new(Mutex::new(String::new()));
+        let seen2 = seen.clone();
+        let base = serve(Arc::new(move |_, path, _, _| {
+            *seen2.lock().unwrap() = path.to_string();
+            Reply::new(
+                200,
+                r#"{"has_more":true,"items":[{"_id":"a","title":"Rina"}]}"#,
+            )
+        }));
+        let page = list_voices_from(&format!("{base}/model"), "", "id", 2).unwrap();
+        assert!(page.has_more);
+        let path = seen.lock().unwrap().clone();
+        assert!(path.contains("page_size=5"), "{path}");
+        assert!(path.contains("page_number=2"), "{path}");
     }
 
     #[test]

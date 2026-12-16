@@ -652,6 +652,13 @@ textarea {
   white-space: nowrap;
 }
 
+.voice-pager {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+}
+
 .voice audio {
   height: 36px;
   width: 220px;

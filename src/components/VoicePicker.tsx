@@ -28,13 +28,14 @@ export function VoicePicker({ selected, onPick }: Props) {
   const latest = useRef(0);
 
   const load = useCallback(async (q: string, lang: string, next: number) => {
+    listRef.current?.querySelectorAll("audio").forEach((a) => a.pause());
     const ticket = ++latest.current;
     setLoading(true);
     setError(null);
     try {
       const result = await api.listVoices(q, lang, next);
       if (ticket !== latest.current) return;
-      setVoices((old) => (next === 1 ? result.voices : [...old, ...result.voices]));
+      setVoices(result.voices);
       setHasMore(result.has_more);
       setPage(next);
       setSearched(true);
@@ -129,11 +130,25 @@ export function VoicePicker({ selected, onPick }: Props) {
           );
         })}
       </ul>
-      {hasMore && (
-        <button type="button" className="btn" disabled={loading} onClick={() => void load(query, language, page + 1)}>
-          {loading ? "Memuat…" : "Muat lebih banyak"}
+      <nav className="voice-pager" aria-label="Halaman suara">
+        <button
+          type="button"
+          className="btn"
+          disabled={page === 1 || loading}
+          onClick={() => void load(query, language, page - 1)}
+        >
+          Sebelumnya
         </button>
-      )}
+        <span>Halaman {page}</span>
+        <button
+          type="button"
+          className="btn"
+          disabled={!hasMore || loading}
+          onClick={() => void load(query, language, page + 1)}
+        >
+          Berikutnya
+        </button>
+      </nav>
       {loading && voices.length === 0 && <p className="muted">Memuat daftar suara…</p>}
     </section>
   );

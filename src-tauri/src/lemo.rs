@@ -3,7 +3,15 @@
 //! (its guides are CC BY-NC). Status checks have no side effects.
 
 use crate::jobs::JobCtx;
+use crate::lemo_conform;
+use crate::lemo_prompt::{self, PromptInput};
+use crate::lemo_run::{self, Request, RunRecord};
+use crate::model::{AudioTrack, Workspace};
+use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
+use crate::settings::Settings;
+use crate::store::Store;
+use crate::tts;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -341,7 +349,155 @@ pub fn install(home: &Path, ctx: &JobCtx) -> Result<(), String> {
     Ok(())
 }
 
+/// Can a Lemo film be started for this workspace? Errors are Indonesian and are checked
+/// before any Claude cost; the first problem wins.
+pub fn check_ready(
+    settings: &Settings,
+    workspace: &Workspace,
+    status: &LemoStatus,
+) -> Result<(), String> {
+    if !settings.lemo_consent {
+        return Err("Setujui izin Lemo di Pengaturan dulu.".to_string());
+    }
+    if workspace.lemo_style.trim().is_empty() {
+        return Err("Pilih gaya Lemo di pengaturan workspace.".to_string());
+    }
+    if let Some(t) = status.tools.iter().find(|t| !t.ok) {
+        return Err(format!("{} belum siap: {}", t.name, t.hint));
+    }
+    if status.library != LibraryState::Ready || !status.deps {
+        return Err("Lemo belum terpasang. Pasang dulu di Pengaturan.".to_string());
+    }
+    Ok(())
+}
+
+/// Folder name of a project's film under `films/`: the two ids, plain lowercase slugs only.
+pub fn film_name(ws: &str, id: &str) -> Result<String, String> {
+    let name = format!("{ws}-{id}");
+    let plain = !ws.is_empty()
+        && !id.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if plain {
+        Ok(name)
+    } else {
+        Err(format!("Nama folder film tidak valid: {name}"))
+    }
+}
+
+const RUN_TIMEOUT: Duration = Duration::from_secs(120 * 60);
+const PART_FILE: &str = "video.part.mp4";
+
+/// The video step for a Lemo workspace: hand the narration and the audio to Claude through
+/// `run`, then conform the film to the exact frame count and swap it in as `video.mp4`.
+/// `video.mp4` changes only when everything succeeded; `lemo.json` records every run.
+#[allow(clippy::too_many_arguments)]
+pub fn run_video(
+    store: &Store,
+    ws: &str,
+    id: &str,
+    ctx: &JobCtx,
+    settings: &Settings,
+    model: Option<&str>,
+    home: &Path,
+    run: impl Fn(&Request, &JobCtx) -> Result<RunRecord, (String, RunRecord)>,
+) -> Result<(), String> {
+    let workspace = store.load_workspace(ws)?;
+    let project = store.load_project(ws, id)?;
+    let dir = store.project_dir(ws, id)?;
+    let file: NarrationFile = Store::read_json(&dir.join(narration::FILE))?;
+    let tracks: Vec<AudioTrack> = Store::read_json(&dir.join(tts::AUDIO_FILE))
+        .map_err(|_| "Suara belum dibuat. Buat suara dulu.".to_string())?;
+    if tracks.is_empty() || tracks.len() != file.scenes.len() {
+        return Err("Suara tidak cocok dengan narasi. Buat suara ulang.".to_string());
+    }
+    let name = film_name(ws, id)?;
+    let film_dir = home.join("films").join(&name);
+
+    // The audio goes where the prompt says it is, before any Claude cost.
+    let input_dir = film_dir.join("input");
+    std::fs::create_dir_all(&input_dir).map_err(|e| format!("Gagal membuat folder film: {e}"))?;
+    for track in &tracks {
+        let from = dir.join(tts::AUDIO_DIR).join(&track.file);
+        if !from.is_file() {
+            return Err(format!(
+                "File suara hilang: {}. Buat suara ulang.",
+                from.display()
+            ));
+        }
+        std::fs::copy(&from, input_dir.join(&track.file))
+            .map_err(|e| format!("Gagal menyalin suara: {e}"))?;
+    }
+
+    let spoken: Vec<(String, f64, String)> = tracks
+        .iter()
+        .zip(&file.scenes)
+        .map(|(t, s)| (t.file.clone(), t.duration_secs, s.narration.clone()))
+        .collect();
+    let size = workspace.aspect.size();
+    let topic = if project.prompt.trim().is_empty() {
+        project.name.as_str()
+    } else {
+        project.prompt.as_str()
+    };
+    let prompt = lemo_prompt::build(&PromptInput {
+        style: &workspace.lemo_style,
+        topic,
+        language: &workspace.language,
+        direction_notes: &workspace.visual_rules,
+        scenes: &spoken,
+        size,
+        film_name: &name,
+    });
+
+    let request = Request {
+        home,
+        film_name: &name,
+        prompt: &prompt,
+        model,
+        budget_usd: settings.lemo_budget_usd,
+        timeout: RUN_TIMEOUT,
+        style: &workspace.lemo_style,
+    };
+    let mut record = match run(&request, ctx) {
+        Ok(record) => record,
+        Err((message, record)) => {
+            let _ = lemo_run::write_record(&dir, &record);
+            return Err(message);
+        }
+    };
+
+    let part = dir.join(PART_FILE);
+    let durations: Vec<f64> = tracks.iter().map(|t| t.duration_secs).collect();
+    let conformed = lemo_conform::conform(
+        &film_dir.join("final.mp4"),
+        &part,
+        size,
+        lemo_conform::expected_frames(&durations),
+        ctx,
+    );
+    if let Err(message) = conformed {
+        let _ = std::fs::remove_file(&part);
+        record.ok = false;
+        record.error = Some(message.clone());
+        let _ = lemo_run::write_record(&dir, &record);
+        return Err(message);
+    }
+    lemo_run::write_record(&dir, &record)?;
+
+    let video = dir.join("video.mp4");
+    let _ = std::fs::remove_file(&video);
+    std::fs::rename(&part, &video).map_err(|e| format!("Gagal memindahkan video: {e}"))?;
+    let mut project = store.load_project(ws, id)?;
+    project.fallback_scenes.clear();
+    store.save_project(ws, &project)?;
+    (ctx.progress)(1.0, "Video selesai");
+    Ok(())
+}
+
 #[cfg(test)]
+#[allow(clippy::result_large_err)] // fake runs return the same large error as the real one
 mod tests {
     use super::*;
 
@@ -522,5 +678,358 @@ mod tests {
     fn fetch_args_take_only_the_pinned_commit() {
         let args = fetch_args("abc123");
         assert_eq!(args, ["fetch", "--depth", "1", "origin", "abc123"]);
+    }
+
+    // ---- check_ready and run_video ----
+
+    use crate::model::{Aspect, Scene};
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    fn lemo_workspace() -> Workspace {
+        Workspace {
+            id: String::new(),
+            name: "W".to_string(),
+            narration_rules: "aturan narasi rahasia".to_string(),
+            visual_rules: "warna hangat".to_string(),
+            caption_rules: String::new(),
+            language: "Indonesia".to_string(),
+            aspect: Aspect::Landscape,
+            voice_id: String::new(),
+            animation_style: "custom".to_string(),
+            video_engine: "lemo".to_string(),
+            lemo_style: "whiteboard".to_string(),
+        }
+    }
+
+    fn ok_tool(name: &str) -> ToolStatus {
+        tool(name, true, "")
+    }
+
+    fn status_with(tools: Vec<ToolStatus>, library: LibraryState, deps: bool) -> LemoStatus {
+        let ready = tools.iter().all(|t| t.ok) && library == LibraryState::Ready && deps;
+        LemoStatus {
+            tools,
+            library,
+            deps,
+            ready,
+            home: "x".to_string(),
+        }
+    }
+
+    #[test]
+    fn check_ready_reports_first_problem_in_order() {
+        let mut settings = Settings::default();
+        let mut ws = lemo_workspace();
+        let good = || status_with(vec![ok_tool("node")], LibraryState::Ready, true);
+
+        let err = check_ready(&settings, &ws, &good()).unwrap_err();
+        assert!(err.contains("Setujui izin Lemo"), "{err}");
+
+        settings.lemo_consent = true;
+        ws.lemo_style = String::new();
+        let err = check_ready(&settings, &ws, &good()).unwrap_err();
+        assert!(err.contains("Pilih gaya Lemo"), "{err}");
+
+        ws.lemo_style = "whiteboard".to_string();
+        let bad_tool = status_with(
+            vec![
+                ok_tool("node"),
+                tool("sh", false, "Pasang Git for Windows."),
+            ],
+            LibraryState::Missing,
+            false,
+        );
+        let err = check_ready(&settings, &ws, &bad_tool).unwrap_err();
+        assert!(err.contains("sh belum siap"), "{err}");
+        assert!(err.contains("Pasang Git for Windows."), "{err}");
+
+        let no_library = status_with(vec![ok_tool("node")], LibraryState::Missing, false);
+        let err = check_ready(&settings, &ws, &no_library).unwrap_err();
+        assert!(err.contains("Lemo belum terpasang"), "{err}");
+
+        let no_deps = status_with(vec![ok_tool("node")], LibraryState::Ready, false);
+        assert!(check_ready(&settings, &ws, &no_deps).is_err());
+
+        assert!(check_ready(&settings, &ws, &good()).is_ok());
+    }
+
+    #[test]
+    fn film_names_are_plain_slugs() {
+        assert_eq!(
+            film_name("kimia-sma-1", "bola-2").unwrap(),
+            "kimia-sma-1-bola-2"
+        );
+        assert!(film_name("a/b", "c").is_err());
+        assert!(film_name("a", "..").is_err());
+        assert!(film_name("A", "c").is_err());
+        assert!(film_name("", "c").is_err());
+    }
+
+    fn record(ok: bool, cost: f64) -> RunRecord {
+        RunRecord {
+            style: "whiteboard".to_string(),
+            commit: LEMO_COMMIT.to_string(),
+            started_at: 1,
+            seconds: 5,
+            cost_usd: cost,
+            turns: 3,
+            ok,
+            error: (!ok).then(|| "gagal".to_string()),
+        }
+    }
+
+    fn video_setup(seconds: &[f64]) -> (tempfile::TempDir, Store, String, String, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("library"));
+        let ws = store.save_workspace(lemo_workspace()).unwrap();
+        let p = store.create_project(&ws.id, "P").unwrap();
+        let pdir = store.project_dir(&ws.id, &p.id).unwrap();
+        let scenes: Vec<Scene> = (0..seconds.len())
+            .map(|i| Scene {
+                title: format!("T{i}"),
+                narration: format!("Kalimat nomor {i}."),
+                visual: String::new(),
+            })
+            .collect();
+        Store::write_json(
+            &pdir.join(crate::narration::FILE),
+            &NarrationFile { scenes },
+        )
+        .unwrap();
+        let tracks: Vec<AudioTrack> = seconds
+            .iter()
+            .enumerate()
+            .map(|(i, s)| AudioTrack {
+                file: format!("scene-{i}.mp3"),
+                duration_secs: *s,
+            })
+            .collect();
+        std::fs::create_dir_all(pdir.join(crate::tts::AUDIO_DIR)).unwrap();
+        for t in &tracks {
+            std::fs::write(pdir.join(crate::tts::AUDIO_DIR).join(&t.file), b"mp3").unwrap();
+        }
+        Store::write_json(&pdir.join(crate::tts::AUDIO_FILE), &tracks).unwrap();
+        let home = dir.path().join("lemo-opuscar");
+        std::fs::create_dir_all(&home).unwrap();
+        (dir, store, ws.id, p.id, home)
+    }
+
+    fn ctx() -> JobCtx {
+        JobCtx {
+            cancel: Arc::new(AtomicBool::new(false)),
+            progress: Box::new(|_, _| {}),
+        }
+    }
+
+    fn settings_ok() -> Settings {
+        Settings {
+            lemo_consent: true,
+            ..Settings::default()
+        }
+    }
+
+    fn make_film(path: &Path, secs: u32) -> bool {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        process::command("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg(format!("testsrc=size=640x360:rate=30:duration={secs}"))
+            .args(["-pix_fmt", "yuv420p"])
+            .arg(path)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    fn frames_of(file: &Path) -> String {
+        process::output_of_args(
+            "ffprobe",
+            &[
+                "-v",
+                "error",
+                "-count_frames",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=nb_read_frames",
+                "-of",
+                "csv=p=0",
+                &file.to_string_lossy(),
+            ],
+        )
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+    }
+
+    fn ffmpeg_ok() -> bool {
+        process::output_of("ffmpeg", "-version").is_some()
+    }
+
+    #[test]
+    fn run_video_publishes_only_after_conform() {
+        if !ffmpeg_ok() {
+            eprintln!("ffmpeg not available; skipping");
+            return;
+        }
+        let (_d, store, ws, id, home) = video_setup(&[1.0, 1.0]);
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        let mut project = store.load_project(&ws, &id).unwrap();
+        project.fallback_scenes = vec![1];
+        store.save_project(&ws, &project).unwrap();
+
+        let seen_prompt = std::cell::RefCell::new(String::new());
+        let film_name = film_name(&ws, &id).unwrap();
+        run_video(
+            &store,
+            &ws,
+            &id,
+            &ctx(),
+            &settings_ok(),
+            None,
+            &home,
+            |req: &Request, _| {
+                *seen_prompt.borrow_mut() = req.prompt.to_string();
+                assert_eq!(req.budget_usd, 10.0);
+                assert_eq!(req.style, "whiteboard");
+                assert!(make_film(
+                    &req.home.join("films").join(req.film_name).join("final.mp4"),
+                    2
+                ));
+                Ok(record(true, 1.5))
+            },
+        )
+        .unwrap();
+
+        let prompt = seen_prompt.borrow();
+        assert!(prompt.contains("Kalimat nomor 0."), "{prompt}");
+        assert!(prompt.contains("warna hangat"), "direction notes: {prompt}");
+        assert!(
+            !prompt.contains("aturan narasi rahasia"),
+            "narration rules stay out: {prompt}"
+        );
+        assert_eq!(frames_of(&pdir.join("video.mp4")), "60");
+        assert!(!pdir.join("video.part.mp4").exists());
+        let rec = crate::lemo_run::read_record(&pdir).unwrap();
+        assert!(rec.ok);
+        assert!((rec.cost_usd - 1.5).abs() < 1e-9);
+        assert!(
+            store
+                .load_project(&ws, &id)
+                .unwrap()
+                .fallback_scenes
+                .is_empty()
+        );
+        for i in 0..2 {
+            assert!(
+                home.join("films")
+                    .join(&film_name)
+                    .join("input")
+                    .join(format!("scene-{i}.mp3"))
+                    .is_file()
+            );
+        }
+    }
+
+    #[test]
+    fn failed_run_keeps_previous_video_and_records_cost() {
+        let (_d, store, ws, id, home) = video_setup(&[1.0]);
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        std::fs::write(pdir.join("video.mp4"), b"old").unwrap();
+        let err = run_video(
+            &store,
+            &ws,
+            &id,
+            &ctx(),
+            &settings_ok(),
+            None,
+            &home,
+            |_, _| Err(("Batas biaya tercapai".to_string(), record(false, 3.0))),
+        )
+        .unwrap_err();
+        assert_eq!(err, "Batas biaya tercapai");
+        assert_eq!(std::fs::read(pdir.join("video.mp4")).unwrap(), b"old");
+        let rec = crate::lemo_run::read_record(&pdir).unwrap();
+        assert!(!rec.ok);
+        assert!((rec.cost_usd - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn wrong_length_film_is_rejected_and_keeps_previous_video() {
+        if !ffmpeg_ok() {
+            return;
+        }
+        let (_d, store, ws, id, home) = video_setup(&[1.0, 1.0]);
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        std::fs::write(pdir.join("video.mp4"), b"old").unwrap();
+        let err = run_video(
+            &store,
+            &ws,
+            &id,
+            &ctx(),
+            &settings_ok(),
+            None,
+            &home,
+            |req, _| {
+                assert!(make_film(
+                    &req.home.join("films").join(req.film_name).join("final.mp4"),
+                    5
+                ));
+                Ok(record(true, 1.0))
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("tidak sama panjang"), "{err}");
+        assert_eq!(std::fs::read(pdir.join("video.mp4")).unwrap(), b"old");
+        assert!(!pdir.join("video.part.mp4").exists());
+        let rec = crate::lemo_run::read_record(&pdir).unwrap();
+        assert!(!rec.ok, "a film that cannot be used is a failed run");
+        assert!(rec.error.unwrap().contains("tidak sama panjang"));
+        assert!(
+            (rec.cost_usd - 1.0).abs() < 1e-9,
+            "the money was spent anyway"
+        );
+    }
+
+    #[test]
+    fn missing_audio_file_stops_before_any_run() {
+        let (_d, store, ws, id, home) = video_setup(&[1.0]);
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        std::fs::remove_file(pdir.join(crate::tts::AUDIO_DIR).join("scene-0.mp3")).unwrap();
+        let err = run_video(
+            &store,
+            &ws,
+            &id,
+            &ctx(),
+            &settings_ok(),
+            None,
+            &home,
+            |_, _| {
+                panic!("Claude must not be started");
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("File suara hilang"), "{err}");
+    }
+
+    #[test]
+    fn no_audio_stops_before_any_run() {
+        let (_d, store, ws, id, home) = video_setup(&[1.0]);
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        std::fs::remove_file(pdir.join(crate::tts::AUDIO_FILE)).unwrap();
+        let err = run_video(
+            &store,
+            &ws,
+            &id,
+            &ctx(),
+            &settings_ok(),
+            None,
+            &home,
+            |_, _| {
+                panic!("Claude must not be started");
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("Suara belum dibuat"), "{err}");
     }
 }

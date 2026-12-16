@@ -3,9 +3,6 @@
 //! off by more than a fraction of a second is rejected rather than patched, because
 //! stretching it would put the voice and the picture out of step.
 
-// The video step uses this from the Lemo wiring task; drop the next line then.
-#![allow(dead_code)]
-
 use crate::combine::probe_duration;
 use crate::jobs::JobCtx;
 use crate::process;

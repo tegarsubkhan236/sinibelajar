@@ -41,6 +41,10 @@ pub struct ProjectView {
     pub upload_options: UploadOptions,
     /// The last video uploaded to YouTube, if any.
     pub youtube_video: Option<Uploaded>,
+    /// `remotion` or `lemo`: which engine the video step uses for this workspace.
+    pub video_engine: String,
+    /// The last Lemo run of this project (also a failed one), if any.
+    pub lemo_run: Option<crate::lemo_run::RunRecord>,
 }
 
 #[derive(Debug, Serialize)]
@@ -97,6 +101,8 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
         caption: Store::read_json::<CaptionFile>(&dir.join(caption::FILE)).ok(),
         upload_options: upload::load_options_or_default(&dir),
         youtube_video: upload::load_result(&dir),
+        video_engine: store.load_workspace(ws)?.video_engine,
+        lemo_run: crate::lemo_run::read_record(&dir),
     })
 }
 
@@ -258,6 +264,42 @@ pub fn get_project(
     project_view(&state.store, &workspace, &project)
 }
 
+/// The video step: the Lemo engine for Lemo workspaces, the Remotion scenes for the rest.
+fn run_video_step(
+    state: &AppState,
+    ws: &str,
+    id: &str,
+    ctx: &JobCtx,
+    model: Option<&str>,
+    settings: &Settings,
+) -> Result<(), String> {
+    let workspace = state.store.load_workspace(ws)?;
+    if !workspace.uses_lemo() {
+        return scenes::run(
+            &state.store,
+            ws,
+            id,
+            ctx,
+            &state.renderer_dir,
+            model,
+            settings.claude_reads_skills,
+            &state.settings_path.with_file_name("skillpack"),
+        );
+    }
+    let home = crate::lemo::home(&state.settings_path);
+    crate::lemo::check_ready(settings, &workspace, &crate::lemo::status(&home))?;
+    crate::lemo::run_video(
+        &state.store,
+        ws,
+        id,
+        ctx,
+        settings,
+        model,
+        &home,
+        crate::lemo_run::run,
+    )
+}
+
 /// Starts a step in the background. Progress and the outcome arrive as the
 /// `job-progress` and `job-finished` events.
 #[tauri::command]
@@ -321,16 +363,7 @@ pub fn run_step(
                 &ctx,
                 &settings.tts_model,
             ),
-            Step::Video => scenes::run(
-                &state.store,
-                &workspace,
-                &project,
-                &ctx,
-                &state.renderer_dir,
-                model,
-                settings.claude_reads_skills,
-                &state.settings_path.with_file_name("skillpack"),
-            ),
+            Step::Video => run_video_step(&state, &workspace, &project, &ctx, model, &settings),
             Step::Combine => combine::run(&state.store, &workspace, &project, &ctx),
             Step::Caption => caption::run(
                 &state.store,
@@ -717,6 +750,33 @@ mod tests {
         std::fs::write(dir.join("video.mp4"), b"x").unwrap();
         let view = project_view(&store, &ws, &id).unwrap();
         assert!(view.video_version.is_some_and(|v| v > 0));
+    }
+
+    #[test]
+    fn project_view_carries_engine_and_last_lemo_run() {
+        let (_d, store, ws, id) = setup();
+        let view = project_view(&store, &ws, &id).unwrap();
+        assert_eq!(view.video_engine, "remotion");
+        assert!(view.lemo_run.is_none());
+
+        let mut w = store.load_workspace(&ws).unwrap();
+        w.video_engine = "lemo".to_string();
+        store.save_workspace(w).unwrap();
+        let dir = store.project_dir(&ws, &id).unwrap();
+        let record = crate::lemo_run::RunRecord {
+            style: "whiteboard".to_string(),
+            commit: "abc".to_string(),
+            started_at: 1,
+            seconds: 790,
+            cost_usd: 2.26,
+            turns: 61,
+            ok: true,
+            error: None,
+        };
+        crate::lemo_run::write_record(&dir, &record).unwrap();
+        let view = project_view(&store, &ws, &id).unwrap();
+        assert_eq!(view.video_engine, "lemo");
+        assert_eq!(view.lemo_run, Some(record));
     }
 }
 

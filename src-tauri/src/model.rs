@@ -45,8 +45,14 @@ pub struct Workspace {
 }
 
 pub const ENGINE_REMOTION: &str = "remotion";
-#[allow(dead_code)] // used by the video step in a later task
 pub const ENGINE_LEMO: &str = "lemo";
+
+impl Workspace {
+    /// Only the exact value `lemo` selects the Lemo engine; anything else is Remotion.
+    pub fn uses_lemo(&self) -> bool {
+        self.video_engine == ENGINE_LEMO
+    }
+}
 
 fn remotion_engine() -> String {
     ENGINE_REMOTION.to_string()
@@ -209,5 +215,18 @@ mod tests {
         .unwrap();
         assert_eq!(ws.video_engine, ENGINE_REMOTION);
         assert_eq!(ws.lemo_style, "");
+    }
+
+    #[test]
+    fn only_the_exact_lemo_engine_counts_as_lemo() {
+        let mut ws: Workspace = serde_json::from_str(
+            r#"{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"16:9","voice_id":""}"#,
+        )
+        .unwrap();
+        assert!(!ws.uses_lemo());
+        ws.video_engine = ENGINE_LEMO.to_string();
+        assert!(ws.uses_lemo());
+        ws.video_engine = "sesuatu-lain".to_string();
+        assert!(!ws.uses_lemo(), "unknown engines fall back to Remotion");
     }
 }

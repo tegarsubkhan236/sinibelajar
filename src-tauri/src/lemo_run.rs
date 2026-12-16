@@ -2,8 +2,6 @@
 //! call in the app, so the run is bounded by a money cap, a time limit, cancel, and a guard
 //! that stops it when it writes a file outside the film's own folder. (The guard sees the
 //! `Write` and `Edit` tools only; Bash commands are not scanned. See the design doc.)
-// The video step uses this from the Lemo wiring task; drop the next line then.
-#![allow(dead_code)]
 
 use crate::jobs::JobCtx;
 use crate::lemo::LEMO_COMMIT;

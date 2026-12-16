@@ -1,7 +1,5 @@
 //! The brief handed to Claude for a Lemo film. Pure text: it takes the project's own data
 //! and nothing secret (there is no field for a key, token or account).
-// The video step uses this from the Lemo wiring task; drop the next line then.
-#![allow(dead_code)]
 
 pub struct PromptInput<'a> {
     /// Lemo style folder name, e.g. `whiteboard`.

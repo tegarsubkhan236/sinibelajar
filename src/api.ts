@@ -31,6 +31,17 @@ export interface LemoStatus {
   home: string;
 }
 
+export interface LemoRun {
+  style: string;
+  commit: string;
+  started_at: number;
+  seconds: number;
+  cost_usd: number;
+  turns: number;
+  ok: boolean;
+  error: string | null;
+}
+
 export interface LemoStyle {
   slug: string;
   name: string;
@@ -75,6 +86,10 @@ export interface ProjectView {
   caption: CaptionFile | null;
   upload_options: UploadOptions;
   youtube_video: Uploaded | null;
+  /** Which engine the video step uses for this workspace. */
+  video_engine: "remotion" | "lemo";
+  /** The last Lemo run of this project, also a failed one. */
+  lemo_run: LemoRun | null;
 }
 
 export interface VideoStats {

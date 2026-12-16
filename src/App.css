@@ -1,33 +1,34 @@
-/* SiniBelajar: buku tulis sekolah. Kertas biru pucat, garis buku, satu garis margin merah. */
+/* SiniBelajar: dashboard terang. Latar abu sejuk, kartu putih, satu aksen biru. */
 
 :root {
-  --paper: #f2f5fa;
-  --paper-2: #fbfcfe;
-  --ink: #1b2a4a;
-  --ink-soft: #55617b;
-  --rule: #c7d3e8;
-  --margin: #d2493f;
-  --pencil: #f2b705;
-  --pencil-ink: #1b2a4a;
-  --done: #2e8b6a;
-  --danger: #b3261e;
-  --font-body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-display: "Bahnschrift", "Segoe UI Semibold", system-ui, sans-serif;
-  --radius: 4px;
-  color-scheme: light dark;
-}
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --ink: #172033;
+  --ink-soft: #5b6577;
+  --line: #e3e6ec;
+  --accent: #2f54eb;
+  --accent-bg: #eef2ff;
+  --ok: #1e8e5a;
+  --ok-bg: #e6f5ee;
+  --warn: #b7791f;
+  --warn-bg: #fdf3dc;
+  --danger: #c0392b;
+  --font: "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --radius-card: 10px;
+  --radius-ctl: 7px;
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #121a2b;
-    --paper-2: #17213a;
-    --ink: #e7edf8;
-    --ink-soft: #9aa7c2;
-    --rule: #2a3a5c;
-    --margin: #ef6a5f;
-    --done: #55c79b;
-    --danger: #ff8a80;
-  }
+  /* Aliases of the old "notebook" tokens; removed once nothing uses them (last task). */
+  --paper: var(--bg);
+  --paper-2: var(--surface);
+  --rule: var(--line);
+  --margin: var(--warn);
+  --pencil: var(--accent);
+  --pencil-ink: #ffffff;
+  --done: var(--ok);
+  --font-body: var(--font);
+  --font-display: var(--font);
+  --radius: var(--radius-ctl);
+  color-scheme: light;
 }
 
 * {
@@ -42,33 +43,33 @@ body,
 
 body {
   margin: 0;
-  background: var(--paper);
+  background: var(--bg);
   color: var(--ink);
-  font: 15px/1.55 var(--font-body);
+  font: 14px/1.5 var(--font);
 }
 
 h1,
 h2,
 h3,
 h4 {
-  font-family: var(--font-display);
+  font-family: var(--font);
   font-weight: 600;
   letter-spacing: -0.01em;
   margin: 0;
 }
 
 h1 {
-  font-size: 34px;
-  line-height: 1.15;
-  margin: 8px 0 12px;
+  font-size: 22px;
+  line-height: 1.2;
+  margin: 4px 0 12px;
 }
 
 h2 {
-  font-size: 20px;
+  font-size: 17px;
 }
 
 h3 {
-  font-size: 17px;
+  font-size: 15px;
 }
 
 p {
@@ -84,7 +85,7 @@ textarea {
 }
 
 :focus-visible {
-  outline: 2px solid var(--ink);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -186,10 +187,10 @@ textarea {
 /* Buttons */
 
 .btn {
-  border: 1px solid var(--rule);
-  background: var(--paper-2);
-  border-radius: var(--radius);
-  padding: 7px 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--radius-ctl);
+  padding: 6px 12px;
   cursor: pointer;
   font-weight: 500;
 }
@@ -204,14 +205,15 @@ textarea {
 }
 
 .btn-primary {
-  background: var(--pencil);
-  border-color: var(--pencil);
-  color: var(--pencil-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
   font-weight: 600;
 }
 
 .btn-primary:hover:not(:disabled) {
-  border-color: var(--ink);
+  background: #2547c9;
+  border-color: #2547c9;
 }
 
 .btn-quiet {
@@ -252,10 +254,18 @@ input,
 select,
 textarea {
   width: 100%;
-  background: var(--paper-2);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius);
-  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  padding: 7px 10px;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent-bg);
+  outline-offset: 0;
 }
 
 textarea {
@@ -516,11 +526,12 @@ textarea {
 
 .dialog {
   width: min(560px, calc(100vw - 32px));
-  background: var(--paper);
+  background: var(--surface);
   color: var(--ink);
-  border: 1px solid var(--ink-soft);
-  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
   padding: 24px;
+  box-shadow: 0 12px 40px rgb(23 32 51 / 0.18);
 }
 
 .dialog::backdrop {

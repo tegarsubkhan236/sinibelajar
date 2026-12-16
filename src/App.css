@@ -718,3 +718,25 @@ textarea {
   align-items: center;
   gap: 8px;
 }
+
+/* YouTube section of the settings dialog */
+
+.yt-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.yt-status p {
+  margin: 0;
+}
+
+.yt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}

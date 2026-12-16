@@ -14,6 +14,7 @@ mod secrets;
 mod settings;
 mod store;
 mod tts;
+mod youtube;
 
 use commands::AppState;
 use std::path::PathBuf;
@@ -50,6 +51,10 @@ pub fn run() {
             commands::check_tools,
             commands::list_voices,
             commands::save_caption,
+            commands::get_youtube_status,
+            commands::save_youtube_client,
+            commands::connect_youtube,
+            commands::disconnect_youtube,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -7,10 +7,12 @@ use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
 use crate::settings::{self, Settings};
 use crate::store::Store;
+use crate::youtube::{self, Channel, Client, Endpoints};
 use crate::{combine, fish, pipeline, scenes, secrets, tts};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
     pub store: Store,
@@ -319,6 +321,121 @@ pub fn save_settings(
         Some(key) if !key.trim().is_empty() => secrets::set_fish_key(&key),
         _ => Ok(()),
     }
+}
+
+#[derive(Debug, Serialize)]
+pub struct YoutubeStatus {
+    pub has_client: bool,
+    /// The Client ID is not a secret; it is shown so the user can check it.
+    pub client_id: String,
+    pub connected: bool,
+    pub channel: Option<Channel>,
+}
+
+fn youtube_channel_path(state: &AppState) -> PathBuf {
+    state.settings_path.with_file_name("youtube.json")
+}
+
+fn youtube_status(path: &std::path::Path) -> Result<YoutubeStatus, String> {
+    let client = secrets::get_youtube_client()?;
+    let connected = secrets::get_youtube_refresh_token()?.is_some();
+    Ok(YoutubeStatus {
+        has_client: client.is_some(),
+        client_id: client.map(|(id, _)| id).unwrap_or_default(),
+        connected,
+        channel: if connected {
+            youtube::load_channel(path)
+        } else {
+            None
+        },
+    })
+}
+
+#[tauri::command]
+pub fn get_youtube_status(state: State<'_, AppState>) -> Result<YoutubeStatus, String> {
+    youtube_status(&youtube_channel_path(&state))
+}
+
+/// A blank `client_secret` keeps the stored one. A different Client ID drops the old login,
+/// because a refresh token only works with the client that made it.
+#[tauri::command]
+pub fn save_youtube_client(
+    state: State<'_, AppState>,
+    client_id: String,
+    client_secret: Option<String>,
+) -> Result<YoutubeStatus, String> {
+    let id = client_id.trim();
+    if id.is_empty() {
+        return Err("Client ID tidak boleh kosong".to_string());
+    }
+    let old = secrets::get_youtube_client()?;
+    let secret = match client_secret
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(s) => s.to_string(),
+        None => old
+            .as_ref()
+            .map(|(_, s)| s.clone())
+            .ok_or("Isi Client secret juga")?,
+    };
+    if old.as_ref().is_some_and(|(old_id, _)| old_id != id) {
+        secrets::clear_youtube_refresh_token()?;
+        youtube::forget_channel(&youtube_channel_path(&state));
+    }
+    secrets::set_youtube_client(id, &secret)?;
+    youtube_status(&youtube_channel_path(&state))
+}
+
+/// Opens the Google login in the browser and waits for it. Uses the single job slot, so the
+/// Cancel button (`cancel_job`) stops the wait.
+#[tauri::command]
+pub async fn connect_youtube(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Channel, String> {
+    let cancel = state.jobs.start()?;
+    let path = youtube_channel_path(&state);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let (id, secret) = secrets::get_youtube_client()?
+            .ok_or("Isi Client ID dan Client secret dulu".to_string())?;
+        let linked = youtube::connect(
+            &Endpoints::default(),
+            &Client { id, secret },
+            &cancel,
+            youtube::LOGIN_TIMEOUT,
+            |url| {
+                app.opener()
+                    .open_url(url, None::<&str>)
+                    .map_err(|e| format!("Gagal membuka browser: {e}"))
+            },
+        )?;
+        secrets::set_youtube_refresh_token(&linked.refresh_token)?;
+        youtube::save_channel(&path, &linked.channel)?;
+        Ok(linked.channel)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    state.jobs.finish();
+    result
+}
+
+/// Forgets the login here and asks Google to revoke it (best effort).
+#[tauri::command]
+pub async fn disconnect_youtube(state: State<'_, AppState>) -> Result<YoutubeStatus, String> {
+    let path = youtube_channel_path(&state);
+    let token = secrets::get_youtube_refresh_token()?;
+    secrets::clear_youtube_refresh_token()?;
+    youtube::forget_channel(&path);
+    if let Some(token) = token {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            youtube::revoke(&Endpoints::default(), &token)
+        })
+        .await;
+    }
+    youtube_status(&path)
 }
 
 #[tauri::command]

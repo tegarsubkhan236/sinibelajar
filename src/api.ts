@@ -77,6 +77,18 @@ export interface JobFinished {
   error: string | null;
 }
 
+export interface YoutubeChannel {
+  id: string;
+  title: string;
+}
+
+export interface YoutubeStatus {
+  has_client: boolean;
+  client_id: string;
+  connected: boolean;
+  channel: YoutubeChannel | null;
+}
+
 export interface CaptionOption {
   style: string;
   title: string;
@@ -113,6 +125,11 @@ export const STEPS: Step[] = ["narration", "audio", "video", "combine", "caption
 export const IMPLEMENTED: Step[] = ["narration", "audio", "video", "combine", "caption"];
 
 export const api = {
+  getYoutubeStatus: () => invoke<YoutubeStatus>("get_youtube_status"),
+  saveYoutubeClient: (clientId: string, clientSecret: string | null) =>
+    invoke<YoutubeStatus>("save_youtube_client", { clientId, clientSecret }),
+  connectYoutube: () => invoke<YoutubeChannel>("connect_youtube"),
+  disconnectYoutube: () => invoke<YoutubeStatus>("disconnect_youtube"),
   saveCaption: (workspace: string, project: string, caption: CaptionFile) =>
     invoke<CaptionFile>("save_caption", { workspace, project, caption }),
   listVoices: (query: string, language: string, page: number) =>

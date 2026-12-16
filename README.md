@@ -22,6 +22,17 @@ Mengubah langkah sebelumnya menandai langkah sesudahnya "usang" sampai dijalanka
 - [Claude Code](https://claude.com/claude-code) terpasang dan sudah login (`claude` ada di PATH). Narasi dan animasi memakai pemakaian akun itu.
 - API key [Fish Audio](https://fish.audio/). Isi lewat **Pengaturan**; disimpan di Windows Credential Manager, tidak pernah ditulis ke file proyek.
 
+## Menghubungkan channel YouTube (opsional)
+
+Dibuat sekali, gratis, sekitar 15 menit:
+
+1. Di [Google Cloud Console](https://console.cloud.google.com/) buat project, lalu aktifkan **YouTube Data API v3**.
+2. Di **OAuth consent screen** pilih External, isi nama aplikasi dan email, lalu tambahkan akun Google Anda sebagai Test user.
+3. Di **Credentials** buat **OAuth client ID** bertipe **Desktop app**. Salin Client ID dan Client secret.
+4. Di aplikasi: Pengaturan, isi kedua kunci itu, klik **Simpan kunci Google**, lalu **Hubungkan channel** dan setujui izin di browser.
+
+Selama aplikasi Google berstatus Testing, login berlaku sekitar 7 hari lalu perlu dihubungkan lagi. Video yang diunggah lewat API dari proyek yang belum diaudit Google dapat dibatasi ke Private.
+
 ## Menjalankan
 
 ```sh

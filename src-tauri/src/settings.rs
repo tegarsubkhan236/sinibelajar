@@ -19,6 +19,9 @@ pub struct Settings {
     /// Add the best videos of the channel to the narration and caption prompts.
     #[serde(default = "default_true")]
     pub learn_from_channel: bool,
+    /// Claude reads the style guide and Remotion skills itself while writing scenes.
+    #[serde(default = "default_true")]
+    pub claude_reads_skills: bool,
 }
 
 fn default_true() -> bool {
@@ -31,6 +34,7 @@ impl Default for Settings {
             tts_model: default_tts_model(),
             claude_model: String::new(),
             learn_from_channel: true,
+            claude_reads_skills: true,
         }
     }
 }
@@ -46,6 +50,7 @@ impl Settings {
             },
             claude_model: self.claude_model.trim().to_string(),
             learn_from_channel: self.learn_from_channel,
+            claude_reads_skills: self.claude_reads_skills,
         }
     }
 }
@@ -87,6 +92,7 @@ mod tests {
             tts_model: "s2.1-pro".to_string(),
             claude_model: "claude-sonnet-5-5".to_string(),
             learn_from_channel: false,
+            claude_reads_skills: false,
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), s);
@@ -96,6 +102,7 @@ mod tests {
         assert_eq!(loaded.tts_model, "s3-pro");
         assert_eq!(loaded.claude_model, "x");
         assert!(loaded.learn_from_channel, "on unless switched off");
+        assert!(loaded.claude_reads_skills, "on unless switched off");
     }
 
     #[test]
@@ -104,6 +111,7 @@ mod tests {
             tts_model: "  ".to_string(),
             claude_model: " opus ".to_string(),
             learn_from_channel: true,
+            claude_reads_skills: true,
         }
         .normalized();
         assert_eq!(s.tts_model, "s3-pro");

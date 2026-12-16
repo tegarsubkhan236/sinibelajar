@@ -7,10 +7,6 @@ const DEFAULT_NARRATION_RULES =
   "Satu ide per adegan, kalimat pendek, istilah sulit langsung dijelaskan. " +
   "Total sekitar dua menit.";
 
-const DEFAULT_VISUAL_RULES =
-  "Gaya datar dan bersih, latar terang, warna solid, teks besar yang mudah dibaca, " +
-  "diagram sederhana tanpa banyak hiasan.";
-
 export function Library({ go }: { go: Go }) {
   const [items, setItems] = useState<Workspace[] | null>(null);
   const [name, setName] = useState("");
@@ -30,11 +26,12 @@ export function Library({ go }: { go: Go }) {
         id: "",
         name: trimmed,
         narration_rules: DEFAULT_NARRATION_RULES,
-        visual_rules: DEFAULT_VISUAL_RULES,
+        visual_rules: "",
         caption_rules: "",
         language: "Indonesia",
         aspect: "16:9",
         voice_id: "",
+        animation_style: "notebook",
       });
       setName("");
       go({ page: "workspace", ws: ws.id });

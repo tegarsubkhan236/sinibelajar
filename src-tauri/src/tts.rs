@@ -156,6 +156,7 @@ mod tests {
                 language: "Indonesia".to_string(),
                 aspect: Aspect::Landscape,
                 voice_id: "v1".to_string(),
+                animation_style: "custom".to_string(),
             })
             .unwrap();
         let p = store.create_project(&ws.id, "P").unwrap();

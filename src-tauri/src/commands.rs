@@ -48,6 +48,7 @@ pub struct SettingsView {
     pub tts_model: String,
     pub claude_model: String,
     pub learn_from_channel: bool,
+    pub claude_reads_skills: bool,
     pub has_fish_key: bool,
 }
 
@@ -373,6 +374,7 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsView {
         tts_model: s.tts_model,
         claude_model: s.claude_model,
         learn_from_channel: s.learn_from_channel,
+        claude_reads_skills: s.claude_reads_skills,
         has_fish_key: secrets::get_fish_key()
             .map(|k| k.is_some())
             .unwrap_or(false),
@@ -386,12 +388,14 @@ pub fn save_settings(
     tts_model: String,
     claude_model: String,
     learn_from_channel: bool,
+    claude_reads_skills: bool,
     fish_key: Option<String>,
 ) -> Result<(), String> {
     let new = Settings {
         tts_model,
         claude_model,
         learn_from_channel,
+        claude_reads_skills,
     }
     .normalized();
     settings::save(&state.settings_path, &new)?;
@@ -399,6 +403,25 @@ pub fn save_settings(
         Some(key) if !key.trim().is_empty() => secrets::set_fish_key(&key),
         _ => Ok(()),
     }
+}
+
+#[derive(Debug, Serialize)]
+pub struct StyleInfo {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+}
+
+#[tauri::command]
+pub fn list_styles() -> Vec<StyleInfo> {
+    crate::styles::all()
+        .iter()
+        .map(|s| StyleInfo {
+            id: s.id.to_string(),
+            name: s.name.to_string(),
+            summary: s.summary.to_string(),
+        })
+        .collect()
 }
 
 #[derive(Debug, Serialize)]
@@ -539,6 +562,7 @@ mod tests {
                 language: "Indonesia".to_string(),
                 aspect: Aspect::Landscape,
                 voice_id: String::new(),
+                animation_style: "custom".to_string(),
             })
             .unwrap();
         let p = store.create_project(&ws.id, "P").unwrap();

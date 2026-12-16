@@ -73,6 +73,7 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
         settings.tts_model,
         settings.claude_model,
         settings.learn_from_channel,
+        settings.claude_reads_skills,
         fishKey.trim() || null,
       );
       onClose();
@@ -141,6 +142,21 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
               <small>
                 Judul dan hook dari tiga video yang paling banyak ditonton ditambahkan ke prompt
                 narasi dan caption. Berlaku setelah ada minimal tiga video dengan angka.
+              </small>
+            </span>
+          </label>
+
+          <label className="upload-check">
+            <input
+              type="checkbox"
+              checked={settings.claude_reads_skills}
+              onChange={(e) => setSettings({ ...settings, claude_reads_skills: e.target.checked })}
+            />
+            <span>
+              Claude membaca skill saat membuat animasi
+              <small>
+                Hasil animasi lebih baik, tetapi lebih lambat dan memakai lebih banyak token. Jika
+                dimatikan, isi panduan gaya ditempel langsung ke prompt.
               </small>
             </span>
           </label>

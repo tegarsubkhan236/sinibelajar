@@ -349,6 +349,7 @@ mod tests {
                 language: "Indonesia".to_string(),
                 aspect: crate::model::Aspect::Landscape,
                 voice_id: String::new(),
+                animation_style: "custom".to_string(),
             })
             .unwrap();
         let p = store.create_project(&ws.id, "P").unwrap();

@@ -16,6 +16,7 @@ mod secrets;
 mod settings;
 mod stats;
 mod store;
+mod styles;
 #[cfg(test)]
 mod testserver;
 mod thumbnail;
@@ -54,6 +55,7 @@ pub fn run() {
             commands::run_step,
             commands::cancel_job,
             commands::get_settings,
+            commands::list_styles,
             commands::save_settings,
             commands::check_tools,
             commands::list_voices,

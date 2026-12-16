@@ -14,6 +14,7 @@ export interface Workspace {
   language: string;
   aspect: Aspect;
   voice_id: string;
+  animation_style: string;
 }
 
 export interface StepState {
@@ -117,10 +118,17 @@ export interface Uploaded {
   thumbnail_note: string | null;
 }
 
+export interface StyleInfo {
+  id: string;
+  name: string;
+  summary: string;
+}
+
 export interface Settings {
   tts_model: string;
   claude_model: string;
   learn_from_channel: boolean;
+  claude_reads_skills: boolean;
   has_fish_key: boolean;
 }
 
@@ -228,17 +236,20 @@ export const api = {
     prompt: string | null,
   ) => invoke<void>("run_step", { workspace, project, step, prompt }),
   cancelJob: () => invoke<void>("cancel_job"),
+  listStyles: () => invoke<StyleInfo[]>("list_styles"),
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (
     tts_model: string,
     claude_model: string,
     learn_from_channel: boolean,
+    claude_reads_skills: boolean,
     fish_key: string | null,
   ) =>
     invoke<void>("save_settings", {
       ttsModel: tts_model,
       claudeModel: claude_model,
       learnFromChannel: learn_from_channel,
+      claudeReadsSkills: claude_reads_skills,
       fishKey: fish_key,
     }),
   checkTools: () => invoke<ToolStatus[]>("check_tools"),

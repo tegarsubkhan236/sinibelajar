@@ -33,6 +33,13 @@ pub struct Workspace {
     pub language: String,
     pub aspect: Aspect,
     pub voice_id: String,
+    /// Id from the style catalogue; files from before styles existed load as `custom`.
+    #[serde(default = "custom_style")]
+    pub animation_style: String,
+}
+
+fn custom_style() -> String {
+    crate::styles::CUSTOM.to_string()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,5 +176,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ws.caption_rules, "");
+    }
+
+    #[test]
+    fn workspace_without_animation_style_loads_as_custom() {
+        let ws: Workspace = serde_json::from_str(
+            r#"{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"16:9","voice_id":""}"#,
+        )
+        .unwrap();
+        assert_eq!(ws.animation_style, "custom");
     }
 }

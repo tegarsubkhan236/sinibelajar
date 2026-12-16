@@ -776,6 +776,7 @@ mod tests {
             turns: 3,
             ok,
             error: (!ok).then(|| "gagal".to_string()),
+            cost_known: true,
         }
     }
 

@@ -196,6 +196,14 @@ pub struct RunRecord {
     pub turns: u64,
     pub ok: bool,
     pub error: Option<String>,
+    /// False when the run was stopped before Claude reported its cost (cancel, timeout,
+    /// guard): `cost_usd` is then 0 but the real cost is not.
+    #[serde(default = "cost_known_default")]
+    pub cost_known: bool,
+}
+
+fn cost_known_default() -> bool {
+    true
 }
 
 pub fn read_record(project_dir: &Path) -> Option<RunRecord> {
@@ -265,6 +273,7 @@ pub fn run_with(launch: &Launch, req: &Request, ctx: &JobCtx) -> Result<RunRecor
         turns: 0,
         ok: false,
         error: None,
+        cost_known: false,
     };
 
     let film_dir = req.home.join("films").join(req.film_name);
@@ -275,6 +284,10 @@ pub fn run_with(launch: &Launch, req: &Request, ctx: &JobCtx) -> Result<RunRecor
             started,
         ));
     }
+
+    // A film from an earlier run must not pass for this run's result (the video of that run
+    // already lives, conformed, in the project as video.mp4).
+    let _ = std::fs::remove_file(film_dir.join("final.mp4"));
 
     let mut cmd = process::command(&launch.program);
     cmd.args(&launch.pre_args)
@@ -317,19 +330,20 @@ pub fn run_with(launch: &Launch, req: &Request, ctx: &JobCtx) -> Result<RunRecor
         },
     );
 
-    if let Some(path) = violation {
-        return Err(fail(
-            record,
-            format!("Claude mencoba menulis di luar folder film: {path}"),
-            started,
-        ));
-    }
     if let Some(Event::Result {
         cost_usd, turns, ..
     }) = &reported
     {
         record.cost_usd = *cost_usd;
         record.turns = *turns;
+        record.cost_known = true;
+    }
+    if let Some(path) = violation {
+        return Err(fail(
+            record,
+            format!("Claude mencoba menulis di luar folder film: {path}"),
+            started,
+        ));
     }
     if let Some(e) = ran.as_ref().err().filter(|e| is_stop(e)) {
         return Err(fail(record, e.clone(), started));
@@ -553,6 +567,7 @@ mod tests {
             turns: 61,
             ok: true,
             error: None,
+            cost_known: true,
         };
         write_record(dir.path(), &rec).unwrap();
         assert_eq!(read_record(dir.path()), Some(rec));
@@ -710,6 +725,56 @@ if (mode === 'success') {
             started.elapsed() < Duration::from_secs(20),
             "stopped by the guard, not by the timeout"
         );
+    }
+
+    #[test]
+    fn a_final_mp4_left_by_an_earlier_run_is_not_accepted() {
+        if !node_ok() {
+            return;
+        }
+        let h = harness("nofinal");
+        let film = h.home.join("films").join("film-1");
+        std::fs::create_dir_all(&film).unwrap();
+        std::fs::write(film.join("final.mp4"), "old film").unwrap();
+        let (msg, rec) =
+            run_with(&h.launch, &request(&h, Duration::from_secs(30)), &quiet()).unwrap_err();
+        assert!(msg.contains("final.mp4"), "{msg}");
+        assert!(!rec.ok);
+    }
+
+    #[test]
+    fn a_stopped_run_says_its_cost_is_unknown() {
+        if !node_ok() {
+            return;
+        }
+        let h = harness("hang");
+        let ctx = quiet();
+        let cancel = ctx.cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            cancel.store(true, Ordering::SeqCst);
+        });
+        let (_, rec) =
+            run_with(&h.launch, &request(&h, Duration::from_secs(60)), &ctx).unwrap_err();
+        assert!(!rec.cost_known, "{rec:?}");
+    }
+
+    #[test]
+    fn a_reported_run_knows_its_cost() {
+        if !node_ok() {
+            return;
+        }
+        let h = harness("nofinal");
+        let (_, rec) =
+            run_with(&h.launch, &request(&h, Duration::from_secs(30)), &quiet()).unwrap_err();
+        assert!(rec.cost_known, "{rec:?}");
+    }
+
+    #[test]
+    fn old_records_without_cost_known_load_as_known() {
+        let json = r#"{"style":"s","commit":"c","started_at":1,"seconds":2,"cost_usd":0.5,"turns":3,"ok":true,"error":null}"#;
+        let rec: RunRecord = serde_json::from_str(json).unwrap();
+        assert!(rec.cost_known);
     }
 
     #[test]

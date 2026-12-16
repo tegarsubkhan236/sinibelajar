@@ -125,7 +125,8 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
   function autoSteps(v: ProjectView): Step[] {
     if (v.video_engine !== "lemo") return AUTO;
     const withoutVideo = AUTO.filter((x) => x !== "video");
-    return v.project.steps.video.status === "empty"
+    // Also stop at a stale video: combining the old film with new audio would desync them.
+    return v.project.steps.video.status !== "done"
       ? withoutVideo.filter((x) => x === "narration" || x === "audio")
       : withoutVideo;
   }
@@ -257,7 +258,8 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
           <small className="muted">
             Narasi sampai caption berurutan tanpa menunggu. Berhenti bila ada langkah gagal. Unggah
             tetap Anda tekan sendiri.
-            {isLemo && " Video Lemo dijalankan sendiri (mahal dan lama)."}
+            {isLemo &&
+              " Video Lemo dijalankan sendiri (mahal dan lama); antrean berhenti sebelum video yang belum dibuat atau sudah usang."}
           </small>
         </div>
       )}
@@ -369,7 +371,9 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
               {step === "video" && isLemo && view.lemo_run && !view.lemo_run.ok && (
                 <p className="step-error" role="alert">
                   Percobaan Lemo terakhir gagal setelah {Math.max(1, Math.round(view.lemo_run.seconds / 60))} mnt
-                  dan biaya ${view.lemo_run.cost_usd.toFixed(2)}
+                  {view.lemo_run.cost_known
+                    ? ` dan biaya $${view.lemo_run.cost_usd.toFixed(2)}`
+                    : ", biaya tidak diketahui (cek konsol Anthropic)"}
                   {view.lemo_run.error ? ": " + view.lemo_run.error : "."}
                 </p>
               )}

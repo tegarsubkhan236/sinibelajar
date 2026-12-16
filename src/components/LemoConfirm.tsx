@@ -13,7 +13,7 @@ interface Props {
 
 function lastRunText(run: LemoRun): string {
   const minutes = Math.max(1, Math.round(run.seconds / 60));
-  const cost = `$${run.cost_usd.toFixed(2)}`;
+  const cost = run.cost_known ? `$${run.cost_usd.toFixed(2)}` : "biaya tidak diketahui";
   return run.ok
     ? `Terakhir: ${minutes} mnt, ${cost}`
     : `Terakhir gagal setelah ${minutes} mnt, ${cost}: ${run.error ?? "tanpa keterangan"}`;

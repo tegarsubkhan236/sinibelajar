@@ -40,6 +40,8 @@ export interface LemoRun {
   turns: number;
   ok: boolean;
   error: string | null;
+  /** False when the run was stopped before Claude reported a cost. */
+  cost_known: boolean;
 }
 
 export interface LemoStyle {

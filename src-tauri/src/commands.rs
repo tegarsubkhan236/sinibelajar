@@ -772,6 +772,7 @@ mod tests {
             turns: 61,
             ok: true,
             error: None,
+            cost_known: true,
         };
         crate::lemo_run::write_record(&dir, &record).unwrap();
         let view = project_view(&store, &ws, &id).unwrap();

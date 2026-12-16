@@ -142,6 +142,11 @@ enum Callback {
 }
 
 fn classify(request_line: &str, state: &str) -> Callback {
+    classify_for(request_line, state, "Google")
+}
+
+/// `who` names the service whose consent page sent the browser back ("Google", "LottieFiles").
+fn classify_for(request_line: &str, state: &str, who: &str) -> Callback {
     let target = request_line.split_whitespace().nth(1).unwrap_or("");
     let Ok(url) = url::Url::parse(&format!("http://127.0.0.1{target}")) else {
         return Callback::Ignore;
@@ -153,9 +158,9 @@ fn classify(request_line: &str, state: &str) -> Callback {
     };
     if let Some(error) = get("error") {
         return Callback::Failure(if error == "access_denied" {
-            "Izin ditolak di halaman Google. Hubungkan lagi dan pilih Izinkan.".to_string()
+            format!("Izin ditolak di halaman {who}. Hubungkan lagi dan pilih Izinkan.")
         } else {
-            format!("Google menolak login ({error}).")
+            format!("{who} menolak login ({error}).")
         });
     }
     match get("code") {
@@ -187,6 +192,19 @@ fn wait_for_callback(
     cancel: &AtomicBool,
     timeout: Duration,
 ) -> Result<String, String> {
+    wait_for_code(listener, state, cancel, timeout, "Google", "Channel terhubung")
+}
+
+/// [`wait_for_callback`] for any service: `who` names it in messages, `done` titles the page
+/// the browser shows once the code arrived.
+pub(crate) fn wait_for_code(
+    listener: &TcpListener,
+    state: &str,
+    cancel: &AtomicBool,
+    timeout: Duration,
+    who: &str,
+    done: &str,
+) -> Result<String, String> {
     listener
         .set_nonblocking(true)
         .map_err(|e| format!("Gagal menyiapkan penerima login: {e}"))?;
@@ -196,7 +214,7 @@ fn wait_for_callback(
             return Err("Dibatalkan".to_string());
         }
         if started.elapsed() > timeout {
-            return Err("Waktu habis menunggu login Google. Coba lagi.".to_string());
+            return Err(format!("Waktu habis menunggu login {who}. Coba lagi."));
         }
         let mut stream = match listener.accept() {
             Ok((stream, _)) => stream,
@@ -212,12 +230,12 @@ fn wait_for_callback(
         let n = stream.read(&mut buf).unwrap_or(0);
         let request = String::from_utf8_lossy(&buf[..n]);
         let first_line = request.lines().next().unwrap_or("");
-        match classify(first_line, state) {
+        match classify_for(first_line, state, who) {
             Callback::Code(code) => {
                 respond(
                     &mut stream,
                     "200 OK",
-                    "Channel terhubung",
+                    done,
                     "Anda bisa menutup tab ini dan kembali ke SiniBelajar.",
                 );
                 return Ok(code);

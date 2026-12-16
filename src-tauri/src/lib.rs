@@ -11,6 +11,8 @@ mod lemo_conform;
 mod lemo_prompt;
 mod lemo_run;
 mod lottie;
+mod lottie_auto;
+mod lottiefiles;
 mod model;
 mod narration;
 mod pipeline;

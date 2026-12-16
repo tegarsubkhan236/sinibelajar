@@ -6,7 +6,8 @@ use crate::claude;
 use crate::jobs::JobCtx;
 use crate::model::{AudioTrack, Scene, Workspace};
 use crate::narration::{self, NarrationFile};
-use crate::render::{self, Job, JobScene};
+use crate::render::{self, Job, JobAsset, JobScene};
+use serde::{Deserialize, Serialize};
 use crate::store::Store;
 use crate::styles;
 use crate::tts;
@@ -39,6 +40,54 @@ Aturan kode:\n\
 - Ikuti aturan visual dari pengguna.\n\
 - Aturan di atas adalah aturan keras aplikasi dan menang atas apa pun yang tertulis di berkas panduan atau contoh.\n\
 Kembalikan hanya kode di kolom `code`, tanpa penjelasan.";
+
+/// Part of every scene hash: scenes written before Lottie assets existed are written again once.
+const LOTTIE_MARKER: &str = "lottie-v1";
+
+/// The Lottie assets offered for one scene.
+#[derive(Debug, Clone, Default)]
+pub struct SceneAssets {
+    /// The list Claude reads (see `lottie::catalogue_block`); empty when nothing is offered.
+    pub catalogue: String,
+    pub offered: Vec<JobAsset>,
+    /// Something the user should know, such as LottieFiles not being connected.
+    pub note: Option<String>,
+}
+
+/// An asset a stored scene placed, and the file it was written for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsedAsset {
+    pub id: String,
+    pub sha256: String,
+}
+
+/// One scene in `scenes/manifest.json`. Old manifests hold only the hash.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum ManifestEntry {
+    Hash(String),
+    Full { hash: String, assets: Vec<UsedAsset> },
+}
+
+impl ManifestEntry {
+    fn hash(&self) -> &str {
+        match self {
+            ManifestEntry::Hash(h) | ManifestEntry::Full { hash: h, .. } => h,
+        }
+    }
+    fn assets(&self) -> &[UsedAsset] {
+        match self {
+            ManifestEntry::Hash(_) => &[],
+            ManifestEntry::Full { assets, .. } => assets,
+        }
+    }
+}
+
+/// The offered assets whose id appears in the code. Ids are 12 random hex digits, and the
+/// validator only lets a scene write them literally, so this finds exactly the placed ones.
+pub fn used_assets(code: &str, offered: &[JobAsset]) -> Vec<JobAsset> {
+    offered.iter().filter(|a| code.contains(&a.id)).cloned().collect()
+}
 
 pub fn frames(duration_secs: f64) -> u32 {
     // The tiny offset keeps float noise (0.1 * 30 = 3.0000000000000004) from adding a frame.
@@ -168,7 +217,7 @@ pub fn generate_with_retry(
 /// Identifies what a scene's animation was written for. The length is left out on purpose:
 /// a new voice changes it, and the animation can be rendered again at the new length.
 fn scene_hash(s: &Scene, style_key: &str) -> String {
-    let mut text = format!("{}\0{}\0{}", s.title, s.narration, s.visual);
+    let mut text = format!("{}\0{}\0{}\0{LOTTIE_MARKER}", s.title, s.narration, s.visual);
     if !style_key.is_empty() {
         text.push_str(&format!("\0{style_key}"));
     }
@@ -176,22 +225,40 @@ fn scene_hash(s: &Scene, style_key: &str) -> String {
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-/// Code of scenes from the last successful run whose text has not changed since.
-fn reusable_code(dir: &Path, scenes: &[Scene], style_key: &str) -> Vec<Option<String>> {
-    let old: Vec<Option<String>> =
+/// A stored scene that can be rendered again as it is.
+#[derive(Debug, Clone)]
+struct Reusable {
+    code: String,
+    assets: Vec<JobAsset>,
+}
+
+/// Scenes from the last successful run whose text has not changed since and whose Lottie
+/// assets are all still in the library, unchanged. `lookup` finds an asset by id.
+fn reusable_code(
+    dir: &Path,
+    scenes: &[Scene],
+    style_key: &str,
+    lookup: &dyn Fn(&str) -> Option<JobAsset>,
+) -> Vec<Option<Reusable>> {
+    let old: Vec<Option<ManifestEntry>> =
         Store::read_json(&dir.join(SCENES_DIR).join(MANIFEST_FILE)).unwrap_or_default();
     scenes
         .iter()
         .enumerate()
         .map(|(i, scene)| {
-            let same = old.get(i).and_then(|h| h.as_deref())
-                == Some(scene_hash(scene, style_key).as_str());
-            if !same {
+            let entry = old.get(i).and_then(|e| e.as_ref())?;
+            if entry.hash() != scene_hash(scene, style_key) {
                 return None;
             }
-            fs::read_to_string(dir.join(SCENES_DIR).join(scene_file(i)))
+            let mut assets = Vec::new();
+            for used in entry.assets() {
+                let found = lookup(&used.id).filter(|a| a.sha256 == used.sha256)?;
+                assets.push(found);
+            }
+            let code = fs::read_to_string(dir.join(SCENES_DIR).join(scene_file(i)))
                 .ok()
-                .filter(|code| !code.trim().is_empty())
+                .filter(|code| !code.trim().is_empty())?;
+            Some(Reusable { code, assets })
         })
         .collect()
 }
@@ -208,23 +275,34 @@ fn check_cancelled(ctx: &JobCtx) -> Result<(), String> {
     }
 }
 
+/// What the staged run produced, besides the files.
+struct Built {
+    fallbacks: Vec<usize>,
+    /// Per scene, the assets it placed.
+    used: Vec<Vec<JobAsset>>,
+    notes: Vec<String>,
+}
+
 #[allow(clippy::too_many_arguments)]
-/// Everything up to and including the render, inside `stage`. Returns the fallback indexes.
+/// Everything up to and including the render, inside `stage`.
 fn build_in_stage(
     stage: &Path,
     workspace: &Workspace,
     scenes: &[Scene],
     tracks: &[AudioTrack],
     ctx: &JobCtx,
-    reusable: &[Option<String>],
+    reusable: &[Option<Reusable>],
     style: &str,
     ask_code: &mut impl FnMut(&str) -> Result<String, String>,
     check_scene: &mut impl FnMut(&JobScene) -> Result<(), String>,
+    assets_for: &mut dyn FnMut(usize, &Scene) -> SceneAssets,
     render_video: impl FnOnce(&Job) -> Result<(), String>,
-) -> Result<Vec<usize>, String> {
+) -> Result<Built, String> {
     let (width, height) = workspace.aspect.size();
     let mut job_scenes = Vec::new();
     let mut fallbacks = Vec::new();
+    let mut used: Vec<Vec<JobAsset>> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
 
     for (i, (scene, track)) in scenes.iter().zip(tracks).enumerate() {
         check_cancelled(ctx)?;
@@ -240,47 +318,68 @@ fn build_in_stage(
         let n_frames = frames(track.duration_secs);
         let path = stage.join(scene_file(i));
         let path_text = path.to_string_lossy().to_string();
-        let candidate = |file: Option<String>| JobScene {
+        let candidate = |file: Option<String>, assets: Vec<JobAsset>| JobScene {
             file,
             title: scene.title.clone(),
             narration: scene.narration.clone(),
             duration_in_frames: n_frames,
+            assets,
         };
 
-        if let Some(Some(code)) = reusable.get(i) {
-            fs::write(&path, code).map_err(|e| format!("Gagal menulis adegan: {e}"))?;
-            job_scenes.push(candidate(Some(path_text)));
+        if let Some(Some(old)) = reusable.get(i) {
+            fs::write(&path, &old.code).map_err(|e| format!("Gagal menulis adegan: {e}"))?;
+            job_scenes.push(candidate(Some(path_text), old.assets.clone()));
+            used.push(old.assets.clone());
             continue;
         }
 
+        let offer = assets_for(i, scene);
+        if let Some(note) = offer.note.filter(|n| !notes.contains(n)) {
+            notes.push(note);
+        }
+        let scene_style = if offer.catalogue.is_empty() {
+            style.to_string()
+        } else {
+            format!("{style}\n\n{}", offer.catalogue.trim_end())
+        };
         let code = generate_with_retry(
-            |prev| ask_code(&build_scene_input(workspace, scene, n_frames, style, prev)),
+            |prev| ask_code(&build_scene_input(workspace, scene, n_frames, &scene_style, prev)),
             |code| {
                 fs::write(&path, code).map_err(|e| format!("Gagal menulis adegan: {e}"))?;
-                check_scene(&candidate(Some(path_text.clone())))
+                check_scene(&candidate(Some(path_text.clone()), offer.offered.clone()))
                     .map_err(|e| format!("{e}\n\nKode sebelumnya:\n{code}"))
             },
         )?;
-        if code.is_some() {
-            job_scenes.push(candidate(Some(path_text)));
+        if let Some(code) = code {
+            let placed = used_assets(&code, &offer.offered);
+            job_scenes.push(candidate(Some(path_text), placed.clone()));
+            used.push(placed);
         } else {
             let _ = fs::remove_file(&path);
             fallbacks.push(i);
-            job_scenes.push(candidate(None));
+            job_scenes.push(candidate(None, Vec::new()));
+            used.push(Vec::new());
         }
     }
 
     check_cancelled(ctx)?;
     (ctx.progress)(0.8, "Merender video…");
+    let mut job_assets: Vec<JobAsset> = Vec::new();
+    for asset in used.iter().flatten() {
+        if !job_assets.iter().any(|a| a.id == asset.id) {
+            job_assets.push(asset.clone());
+        }
+    }
     let job = Job {
         scenes: job_scenes,
         width,
         height,
         fps: FPS,
         output: stage.join(VIDEO_FILE).to_string_lossy().to_string(),
+        assets: job_assets,
     };
     render_video(&job)?;
-    Ok(fallbacks)
+    Ok(Built { fallbacks, used, notes })
 }
 
 /// Moves the staged result into the project, replacing the previous video and scenes.
@@ -290,6 +389,7 @@ fn publish(
     scene_count: usize,
     fallbacks: &[usize],
     hashes: &[String],
+    used: &[Vec<JobAsset>],
 ) -> Result<(), String> {
     let io = |what: &str, e: std::io::Error| format!("{what}: {e}");
     let scenes_dir = dir.join(SCENES_DIR);
@@ -303,10 +403,22 @@ fn publish(
             .map_err(|e| io("Gagal memindahkan adegan", e))?;
     }
     // Scenes that fell back have no code, so they get no hash and are tried again next time.
-    let manifest: Vec<Option<&String>> = hashes
+    let manifest: Vec<Option<ManifestEntry>> = hashes
         .iter()
         .enumerate()
-        .map(|(i, h)| (!fallbacks.contains(&i)).then_some(h))
+        .map(|(i, h)| {
+            (!fallbacks.contains(&i)).then(|| ManifestEntry::Full {
+                hash: h.clone(),
+                assets: used
+                    .get(i)
+                    .map(|list| {
+                        list.iter()
+                            .map(|a| UsedAsset { id: a.id.clone(), sha256: a.sha256.clone() })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            })
+        })
         .collect();
     Store::write_json(&scenes_dir.join(MANIFEST_FILE), &manifest)?;
     let video = dir.join(VIDEO_FILE);
@@ -318,7 +430,37 @@ fn publish(
 
 #[allow(clippy::too_many_arguments)]
 /// Same as [`run`], with the AI, the scene check and the render injected for tests.
+/// No Lottie assets are offered.
 pub fn run_with(
+    store: &Store,
+    ws: &str,
+    id: &str,
+    ctx: &JobCtx,
+    root: &Path,
+    mode: StyleMode,
+    ask_code: impl FnMut(&str) -> Result<String, String>,
+    check_scene: impl FnMut(&JobScene) -> Result<(), String>,
+    render_video: impl FnOnce(&Job) -> Result<(), String>,
+) -> Result<(), String> {
+    run_with_assets(
+        store,
+        ws,
+        id,
+        ctx,
+        root,
+        mode,
+        ask_code,
+        check_scene,
+        &mut |_, _| SceneAssets::default(),
+        &|_| None,
+        render_video,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+/// [`run_with`] with Lottie assets: `assets_for` offers assets for a scene that is written
+/// anew, `lookup` finds the library's current copy of an asset a stored scene placed.
+pub fn run_with_assets(
     store: &Store,
     ws: &str,
     id: &str,
@@ -327,6 +469,8 @@ pub fn run_with(
     mode: StyleMode,
     mut ask_code: impl FnMut(&str) -> Result<String, String>,
     mut check_scene: impl FnMut(&JobScene) -> Result<(), String>,
+    assets_for: &mut dyn FnMut(usize, &Scene) -> SceneAssets,
+    lookup: &dyn Fn(&str) -> Option<JobAsset>,
     render_video: impl FnOnce(&Job) -> Result<(), String>,
 ) -> Result<(), String> {
     let workspace = store.load_workspace(ws)?;
@@ -347,7 +491,7 @@ pub fn run_with(
     let _ = fs::remove_dir_all(&stage);
     fs::create_dir_all(&stage).map_err(|e| format!("Gagal membuat folder kerja: {e}"))?;
 
-    let reusable = reusable_code(&dir, &file.scenes, &key);
+    let reusable = reusable_code(&dir, &file.scenes, &key, lookup);
     let hashes: Vec<String> = file.scenes.iter().map(|s| scene_hash(s, &key)).collect();
     let result = build_in_stage(
         &stage,
@@ -359,12 +503,19 @@ pub fn run_with(
         &style,
         &mut ask_code,
         &mut check_scene,
+        assets_for,
         render_video,
     )
-    .and_then(|fallbacks| {
-        publish(&stage, &dir, file.scenes.len(), &fallbacks, &hashes)?;
+    .and_then(|built| {
+        publish(&stage, &dir, file.scenes.len(), &built.fallbacks, &hashes, &built.used)?;
         let mut project = store.load_project(ws, id)?;
-        project.fallback_scenes = fallbacks;
+        project.fallback_scenes = built.fallbacks;
+        project.scene_assets = built
+            .used
+            .iter()
+            .map(|list| list.iter().map(|a| a.id.clone()).collect())
+            .collect();
+        project.lottie_note = (!built.notes.is_empty()).then(|| built.notes.join(" "));
         store.save_project(ws, &project)
     });
 
@@ -376,7 +527,39 @@ pub fn run_with(
     result
 }
 
+/// Search words per scene for Lottie assets: one Claude call per video, kept in the project
+/// folder until the scenes change. Without an answer the scene's own words are used.
+fn lottie_keywords(dir: &Path, scenes: &[Scene], model: Option<&str>, cancel: &std::sync::atomic::AtomicBool) -> Vec<Vec<String>> {
+    let input = crate::lottie_auto::keywords_input(scenes);
+    let key: String = Sha256::digest(input.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let cache = dir.join(KEYWORDS_FILE);
+    if let Ok((saved, words)) = Store::read_json::<(String, Vec<Vec<String>>)>(&cache)
+        && saved == key
+        && words.len() == scenes.len()
+    {
+        return words;
+    }
+    match claude::ask(
+        crate::lottie_auto::KEYWORDS_SYSTEM,
+        &input,
+        crate::lottie_auto::KEYWORDS_SCHEMA,
+        model,
+        cancel,
+    )
+    .and_then(|v| crate::lottie_auto::parse_keywords(&v, scenes.len()))
+    {
+        Ok(words) => {
+            let _ = Store::write_json(&cache, &(key, &words));
+            words
+        }
+        Err(_) => vec![Vec::new(); scenes.len()],
+    }
+}
+
+const KEYWORDS_FILE: &str = "lottie-keywords.json";
+
 #[allow(clippy::too_many_arguments)]
+/// `app_dir` holds the Lottie library; `online` is the LottieFiles connection, or why there is none.
 pub fn run(
     store: &Store,
     ws: &str,
@@ -386,8 +569,11 @@ pub fn run(
     claude_model: Option<&str>,
     claude_reads_skills: bool,
     pack_dir: &Path,
+    app_dir: &Path,
+    online: Result<Box<dyn crate::lottie_auto::Source + '_>, String>,
 ) -> Result<(), String> {
-    let dir: PathBuf = store.project_dir(ws, id)?.join(STAGING_DIR).join("video");
+    let project_dir = store.project_dir(ws, id)?;
+    let dir: PathBuf = project_dir.join(STAGING_DIR).join("video");
     let check_job = dir.join("check-job.json");
     let render_job = dir.join("job.json");
     let workspace = store.load_workspace(ws)?;
@@ -399,7 +585,26 @@ pub fn run(
     // The skill pack is copied once per job, when the first scene needs Claude.
     let mut pack: Option<claude::Reading> = None;
 
-    run_with(
+    let library = crate::lottie::Library::open(app_dir);
+    let narration_file: Option<NarrationFile> = Store::read_json(&project_dir.join(narration::FILE)).ok();
+    let scene_list = narration_file.map(|n| n.scenes).unwrap_or_default();
+    let has_library = library.list().map(|l| !l.is_empty()).unwrap_or(false);
+    let keywords = if (has_library || online.is_ok()) && !scene_list.is_empty() {
+        (ctx.progress)(0.02, "Memilih kata pencarian aset Lottie…");
+        lottie_keywords(&project_dir, &scene_list, claude_model, cancel)
+    } else {
+        vec![Vec::new(); scene_list.len()]
+    };
+    let count = scene_list.len().max(1);
+    let searching = |i: usize| {
+        progress(
+            0.05 + 0.75 * i as f32 / count as f32,
+            &format!("Mencari aset LottieFiles untuk adegan {}", i + 1),
+        )
+    };
+    let mut auto = crate::lottie_auto::Auto::new(&library, &workspace.animation_style, keywords, online, &searching);
+
+    run_with_assets(
         store,
         ws,
         id,
@@ -431,6 +636,7 @@ pub fn run(
                 height: size.1,
                 fps: FPS,
                 output: String::new(),
+                assets: scene.assets.clone(),
             };
             render::run_node(
                 renderer_dir,
@@ -442,6 +648,8 @@ pub fn run(
                 &mut |_, _| {},
             )
         },
+        &mut |i, scene| auto.for_scene(i, scene),
+        &|asset_id| crate::lottie_auto::lookup(&library, asset_id),
         |job| {
             render::run_node(
                 renderer_dir,
@@ -1122,6 +1330,124 @@ mod tests {
         let _ = Ordering::SeqCst;
     }
 
+    // ---- Lottie assets ----
+
+    fn asset(id: &str, sha: &str) -> JobAsset {
+        JobAsset { id: id.to_string(), file: format!("/lib/{id}.json"), loops: true, sha256: sha.to_string() }
+    }
+
+    const CAT: &str = "aaaaaaaaaaaa";
+    const DOG: &str = "bbbbbbbbbbbb";
+
+    /// Offers CAT and DOG to every scene, with a catalogue line naming both.
+    fn offer_both(_: usize, _: &Scene) -> SceneAssets {
+        SceneAssets {
+            catalogue: format!("Aset Lottie yang tersedia:\n- id \"{CAT}\"\n- id \"{DOG}\""),
+            offered: vec![asset(CAT, "s1"), asset(DOG, "s2")],
+            note: Some("LottieFiles belum terhubung, jadi hanya aset yang sudah ada di pustaka yang dipakai.".into()),
+        }
+    }
+
+    #[test]
+    fn scenes_see_the_catalogue_place_assets_and_the_job_carries_only_used_ones() {
+        let (_dir, store, ws, id) = setup(&["Satu", "Dua"], &[1.0, 1.0]);
+        let inputs = RefCell::new(Vec::new());
+        let checked = RefCell::new(Vec::new());
+        let jobs = RefCell::new(Vec::new());
+        run_with_assets(
+            &store,
+            &ws,
+            &id,
+            &ok_ctx(),
+            Path::new("."),
+            StyleMode::Custom,
+            |input| {
+                inputs.borrow_mut().push(input.to_string());
+                Ok(if input.contains("Satu") { format!("<Aset id=\"{CAT}\" />") } else { "GOOD".into() })
+            },
+            |scene| {
+                checked.borrow_mut().push(scene.assets.iter().map(|a| a.id.clone()).collect::<Vec<_>>());
+                Ok(())
+            },
+            &mut offer_both,
+            &|_| None,
+            |job| {
+                jobs.borrow_mut().push(serde_json::to_value(job).unwrap());
+                fake_render(job)
+            },
+        )
+        .unwrap();
+        assert!(inputs.borrow()[0].contains(&format!("id \"{CAT}\"")));
+        assert_eq!(checked.borrow()[0], vec![CAT.to_string(), DOG.to_string()], "the check knows every offered id");
+        let job = &jobs.borrow()[0];
+        assert_eq!(job["assets"], serde_json::json!([{"id": CAT, "file": format!("/lib/{CAT}.json"), "loops": true}]));
+        let project = store.load_project(&ws, &id).unwrap();
+        assert_eq!(project.scene_assets, vec![vec![CAT.to_string()], vec![]]);
+        assert!(project.lottie_note.unwrap().contains("belum terhubung"));
+        let manifest: serde_json::Value =
+            Store::read_json(&store.project_dir(&ws, &id).unwrap().join("scenes/manifest.json")).unwrap();
+        assert_eq!(manifest[0]["assets"], serde_json::json!([{"id": CAT, "sha256": "s1"}]));
+    }
+
+    #[test]
+    fn a_scene_without_offers_gets_exactly_the_plain_input() {
+        let (_dir, store, ws, id) = setup(&["Satu"], &[1.0]);
+        let inputs = RefCell::new(Vec::new());
+        run_with(&store, &ws, &id, &ok_ctx(), Path::new("."), StyleMode::Custom,
+            |input| { inputs.borrow_mut().push(input.to_string()); Ok("GOOD".into()) },
+            fake_check, fake_render).unwrap();
+        let expected = build_scene_input(&workspace(), &scene("Satu"), 30, "Aturan visual:\nlatar putih, warna solid", None);
+        assert_eq!(inputs.borrow()[0], expected);
+        assert!(store.load_project(&ws, &id).unwrap().lottie_note.is_none());
+    }
+
+    /// Runs once with CAT placed in scene one, then again with `lookup`; returns how many scenes asked the AI.
+    fn rerun_with_lookup(lookup: &dyn Fn(&str) -> Option<JobAsset>) -> (usize, serde_json::Value) {
+        let (_dir, store, ws, id) = setup(&["Satu", "Dua"], &[1.0, 1.0]);
+        let ai = |input: &str| -> Result<String, String> {
+            Ok(if input.contains("Satu") { format!("<Aset id=\"{CAT}\" />") } else { "GOOD".into() })
+        };
+        run_with_assets(&store, &ws, &id, &ok_ctx(), Path::new("."), StyleMode::Custom, ai, |_| Ok(()),
+            &mut offer_both, &|_| None, fake_render).unwrap();
+        let asked = std::cell::Cell::new(0);
+        let job = RefCell::new(serde_json::Value::Null);
+        run_with_assets(&store, &ws, &id, &ok_ctx(), Path::new("."), StyleMode::Custom,
+            |input| { asked.set(asked.get() + 1); ai(input) }, |_| Ok(()),
+            &mut offer_both, lookup,
+            |j| { *job.borrow_mut() = serde_json::to_value(j).unwrap(); fake_render(j) }).unwrap();
+        (asked.get(), job.into_inner())
+    }
+
+    #[test]
+    fn a_scene_whose_asset_is_unchanged_is_reused_with_its_asset() {
+        let (asked, job) = rerun_with_lookup(&|id| (id == CAT).then(|| asset(CAT, "s1")));
+        assert_eq!(asked, 0);
+        assert_eq!(job["assets"][0]["id"], CAT);
+    }
+
+    #[test]
+    fn a_changed_or_deleted_asset_rewrites_only_its_scene() {
+        let (asked, _) = rerun_with_lookup(&|id| (id == CAT).then(|| asset(CAT, "changed")));
+        assert_eq!(asked, 1);
+        let (asked, _) = rerun_with_lookup(&|_| None);
+        assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn old_manifests_with_bare_hashes_still_load() {
+        let entries: Vec<Option<ManifestEntry>> = serde_json::from_str(r#"["abc", null, {"hash": "def", "assets": []}]"#).unwrap();
+        assert_eq!(entries[0].as_ref().unwrap().hash(), "abc");
+        assert!(entries[1].is_none());
+        assert_eq!(entries[2].as_ref().unwrap().hash(), "def");
+    }
+
+    #[test]
+    fn used_assets_finds_ids_written_in_the_code() {
+        let offered = vec![asset(CAT, "1"), asset(DOG, "2")];
+        let used = used_assets(&format!("<Aset id={{\"{DOG}\"}} />"), &offered);
+        assert_eq!(used, vec![asset(DOG, "2")]);
+    }
+
     /// Real Claude + real renderer. Run: cargo test live_video -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -1138,6 +1464,8 @@ mod tests {
             None,
             true,
             &_dir.path().join("pack"),
+            _dir.path(),
+            Err(crate::lottie_auto::NOT_CONNECTED.to_string()),
         )
         .unwrap();
         let pdir = store.project_dir(&ws, &id).unwrap();

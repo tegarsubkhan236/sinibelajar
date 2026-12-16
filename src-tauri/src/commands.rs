@@ -264,6 +264,15 @@ pub fn get_project(
     project_view(&state.store, &workspace, &project)
 }
 
+/// The app's data folder (where `settings.json` and the Lottie library live).
+fn app_dir(state: &AppState) -> PathBuf {
+    state
+        .settings_path
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
 /// The video step: the Lemo engine for Lemo workspaces, the Remotion scenes for the rest.
 fn run_video_step(
     state: &AppState,
@@ -284,6 +293,8 @@ fn run_video_step(
             model,
             settings.claude_reads_skills,
             &state.settings_path.with_file_name("skillpack"),
+            &app_dir(state),
+            crate::lottiefiles::open_session(&app_dir(state)),
         );
     }
     let home = crate::lemo::home(&state.settings_path);

@@ -2,6 +2,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText, type ChannelReport, type ChannelRow, type Learning } from "../api";
 import type { Go } from "../App";
+import { StatusPill } from "../components/ui";
 
 const PRIVACY: Record<string, string> = {
   public: "Publik",
@@ -54,26 +55,22 @@ export function ChannelPage({ go }: { go: Go }) {
 
   return (
     <>
-      <nav className="crumbs" aria-label="Lokasi">
-        <button className="crumb" onClick={() => go({ page: "library" })}>
-          Perpustakaan
-        </button>
-      </nav>
-      <h1>Channel</h1>
-      <p className="muted">
+      <div className="page-head">
+        <h1>Channel</h1>
+        <div className="head-actions">
+          <span className="muted">
+            {report?.fetched_at
+              ? `Terakhir diperbarui ${when(report.fetched_at)}`
+              : "Belum pernah diambil"}
+          </span>
+          <button className="btn btn-primary" disabled={busy} onClick={() => void refresh()}>
+            {busy ? "Mengambil…" : "Segarkan"}
+          </button>
+        </div>
+      </div>
+      <p className="muted lead-note">
         Video yang diunggah dari aplikasi ini. Angka diambil dari YouTube saat Anda menekan Segarkan.
       </p>
-
-      <div className="caption-actions">
-        <button className="btn btn-primary" disabled={busy} onClick={() => void refresh()}>
-          {busy ? "Mengambil…" : "Segarkan"}
-        </button>
-        {report?.fetched_at ? (
-          <span className="muted">Terakhir diperbarui {when(report.fetched_at)}</span>
-        ) : (
-          <span className="muted">Belum pernah diambil</span>
-        )}
-      </div>
 
       {error && (
         <p className="step-error" role="alert">
@@ -113,8 +110,8 @@ export function ChannelPage({ go }: { go: Go }) {
       )}
 
       {report && report.rows.length > 0 && (
-        <div className="table-wrap">
-          <table className="channel-table">
+        <div className="card">
+          <table className="table channel-table">
             <thead>
               <tr>
                 <th>Video</th>
@@ -126,7 +123,7 @@ export function ChannelPage({ go }: { go: Go }) {
             </thead>
             <tbody>
               {report.rows.map((r) => (
-                <tr key={r.video_id} className={r.video_id === best ? "best" : undefined}>
+                <tr key={r.video_id}>
                   <td>
                     <button
                       className="link"
@@ -137,19 +134,25 @@ export function ChannelPage({ go }: { go: Go }) {
                     <small>
                       {r.project_name} · diunggah {when(r.uploaded_at)}
                     </small>
-                    {r.video_id === best && <small className="best-tag">Paling banyak ditonton</small>}
+                    {r.video_id === best && <StatusPill tone="ok">Paling banyak ditonton</StatusPill>}
                   </td>
                   <td className="num">{count(r.stats?.views)}</td>
                   <td className="num">{count(r.stats?.likes)}</td>
                   <td className="num">{count(r.stats?.comments)}</td>
                   <td>
-                    {r.missing
-                      ? "Tidak ditemukan di YouTube"
-                      : r.stats
-                        ? r.publish_at && r.stats.privacy === "private"
-                          ? `Terjadwal ${when(Date.parse(r.publish_at) / 1000)}`
-                          : (PRIVACY[r.stats.privacy] ?? r.stats.privacy)
-                        : "–"}
+                    {r.missing ? (
+                      <StatusPill tone="fail">Tidak ditemukan di YouTube</StatusPill>
+                    ) : r.stats ? (
+                      r.publish_at && r.stats.privacy === "private" ? (
+                        <StatusPill tone="warn">{`Terjadwal ${when(Date.parse(r.publish_at) / 1000)}`}</StatusPill>
+                      ) : (
+                        <StatusPill tone={r.stats.privacy === "public" ? "ok" : "idle"}>
+                          {PRIVACY[r.stats.privacy] ?? r.stats.privacy}
+                        </StatusPill>
+                      )
+                    ) : (
+                      "–"
+                    )}
                     <button
                       className="link"
                       onClick={() => void openUrl(r.url).catch((e) => setError(errorText(e)))}

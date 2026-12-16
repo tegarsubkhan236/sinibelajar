@@ -289,7 +289,7 @@ mod tests {
         assert!(!dir.path().join("thumbnail.job.json").exists());
 
         // Same title and video: nothing is drawn again.
-        assert!(ensure(dir.path(), "Kenapa langit biru?", &Path::new("tidak-ada")).unwrap());
+        assert!(ensure(dir.path(), "Kenapa langit biru?", Path::new("tidak-ada")).unwrap());
         assert_eq!(std::fs::read(path(dir.path())).unwrap(), first);
 
         // A new title is drawn again.

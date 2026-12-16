@@ -54,7 +54,7 @@ Why: cartoon-like motion at the same low cost per video as today, without giving
 
 Asset source:
 
-1. **The user imports files themselves (recommended).** From LottieFiles free animations (Lottie Simple License: free for commercial use, no attribution needed), from a paid pack, or from an animator they hire. The import dialog asks for source and licence and stores them. No new network host, no API key, no terms the app accepts for the user.
+1. **The user imports files themselves (recommended).** From LottieFiles free animations (Lottie Simple License: free for commercial use, no attribution needed, per LottieFiles; the user checks the current terms when importing), from a paid pack, or from an animator they hire. The import dialog asks for source and licence and stores them. No new network host, no API key, no terms the app accepts for the user.
 2. **A starter pack bundled in the repo.** Ready on first run, but every file's licence must allow redistribution in an app, which few free packs do, and the repo grows.
 3. **Search and download from LottieFiles inside the app.** Most convenient, but depends on a third-party API, its terms and rate limits, and the app would be accepting terms for the user.
 
@@ -147,7 +147,7 @@ Scenes import one app-owned module: `import { Aset } from "./aset";`
 - `lottie.rs` (new): library path, `import(path, meta)`, `update_meta`, `remove`, `list`, checks above, `catalogue_for(workspace, scene)`, `fingerprint(ids)`.
 - `model.rs` `Workspace`: `lottie_assets: bool` with `#[serde(default)]` (false), so old files load unchanged. Optional later: `lottie_tags: Vec<String>` to narrow the catalogue per workspace.
 - `scenes.rs`: when on, add the catalogue block and the system rules; pass `assetIds` to the check job; after a scene is accepted, collect the ids it uses (same AST walk as the validator, exposed by `render.mjs check` in its `done` message, or a regex over `<Aset id="...">` as the builder prefers) and store them in the scene manifest.
-- Scene hash: add `lottie_assets` on/off and the catalogue fingerprint (sorted ids of the offered entries plus their `title`/`description`/`tags`). Turning the feature off restores the old hash exactly, so old scenes stay reusable.
+- Scene hash: add only the `lottie_assets` on/off flag, so turning the feature off restores the old hash exactly and old scenes stay reusable. The catalogue is not in the hash: adding an asset to the library must not rewrite every scene. Instead the scene manifest stores the ids and sha256 of the assets each scene used, and a scene is reused only while those files still exist with the same sha256 (the builder's call; it keeps reuse cheap and honest).
 - Render job: resolve the used ids to library files; a missing file (asset deleted after the scene was written) fails the render with "Aset ... sudah dihapus dari pustaka. Buat ulang video." and marks that scene for regeneration.
 - `export.rs`: write `aset-lisensi.txt` into the export folder when any asset was used: title, author, source, licence, attribution note.
 - Commands: `list_lottie_assets`, `import_lottie_asset`, `update_lottie_asset`, `remove_lottie_asset`, `preview_lottie_asset` (returns the JSON for the UI player). Add to `generate_handler!`.
@@ -170,7 +170,7 @@ Scenes import one app-owned module: `import { Aset } from "./aset";`
 - `renderer/validate.test.mjs`: allowed id passes; unknown id fails; id from an expression fails; spread on `Aset` fails; importing `@remotion/lottie` or `lottie-web` directly fails; `./aset` without `assetIds` fails; old fixtures still pass unchanged.
 - `renderer/render.test.mjs`: one real render of a fixture scene using a small, original Lottie fixture written for the tests (`renderer/fixtures/lottie-dot.json`, a bouncing dot, licence `own`), checks the mp4 exists with the expected frame count, and a `check` run that renders three stills.
 - `src-tauri` `lottie.rs` unit tests: valid file imports with the right metadata; refused for expressions, external image, external font, too large, bad JSON, missing licence; duplicate keeps the first; metadata edit keeps the id.
-- `scenes.rs`: catalogue block appears only when on and the library is non-empty; style filter and ranking; hash unchanged when off; hash changes when an offered asset's description changes; a render with a deleted asset fails with the Indonesian message.
+- `scenes.rs`: catalogue block appears only when on and the library is non-empty; style filter and ranking; hash unchanged when off; adding a library asset reuses existing scenes; a scene whose asset file changed or was removed is regenerated; a render with a deleted asset fails with the Indonesian message.
 - `export.rs`: `aset-lisensi.txt` written only when assets were used, with the attribution note.
 - Live (`#[ignore]`, by hand): one real scene with two library assets through real Claude, `cargo test live_lottie -- --ignored`.
 - UI: checked in a headless browser against `src/dev/mockTauri.ts` with mocked assets (as for Lemo); the frontend has no test runner.

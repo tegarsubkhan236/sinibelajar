@@ -774,6 +774,20 @@ mod tests {
         assert!(forms[0].contains("code=kode-1") && forms[0].contains("code_verifier="));
     }
 
+    /// By hand, after connecting LottieFiles in the app (plan Task 1):
+    /// `SINIBELAJAR_APP_DIR=<folder of settings.json> cargo test live_lottiefiles -- --ignored`.
+    /// Confirms the tool's argument names and the search document against the real server.
+    #[test]
+    #[ignore]
+    fn live_lottiefiles_search_and_download() {
+        let dir = std::path::PathBuf::from(std::env::var("SINIBELAJAR_APP_DIR").expect("SINIBELAJAR_APP_DIR"));
+        let mut source = open_session(&dir).unwrap();
+        let hits = source.search("plant", 3).unwrap();
+        assert!(!hits.is_empty(), "no hits: check SEARCH_DOCUMENT and the argument names");
+        let bytes = source.download(&hits[0]).unwrap();
+        crate::lottie::check(&bytes).unwrap();
+    }
+
     #[test]
     fn parse_rpc_picks_the_answer_with_the_id() {
         let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}\n";

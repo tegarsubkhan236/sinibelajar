@@ -22,6 +22,10 @@ Di pengaturan workspace Anda memilih satu dari 13 gaya animasi (Flat Design, Car
 
 Untuk gaya yang dipilih, Claude membaca panduan gaya, contoh adegan, dan skill Remotion sebelum menulis tiap adegan. Pembacaan dibatasi hanya ke folder itu. Di **Pengaturan** ada sakelar "Claude membaca skill" (aktif secara bawaan); bila dimatikan, isi file yang sama ditempel ke prompt tanpa alat apa pun. Catatan biaya (diukur pada satu adegan kecil): mode membaca sekitar $0,068, 5 giliran, 7,5 detik; mode tempel sekitar $0,0066, 2 giliran, 3,9 detik. Jadi membaca sekitar 10 kali lebih mahal dan 2 kali lebih lama. Mengganti gaya membuat semua adegan dibuat ulang.
 
+## Aset Lottie
+
+Mesin Remotion selalu bisa memakai animasi Lottie (animasi kartun yang halus) di tiap adegan. Aset disimpan di **Pustaka aset**: cari animasi gratis LottieFiles di tab Cari, atau impor file Lottie (`.json`) sendiri dan pilih lisensinya. Saat membuat video, aplikasi memilih aset yang cocok untuk tiap adegan. Bila **LottieFiles** terhubung (Pengaturan, login dengan akun LottieFiles Anda di browser), aplikasi juga mencari dan mengunduh animasi baru sendiri, paling banyak 8 pencarian dan 24 unduhan per video. Bila belum terhubung atau sedang tidak bisa dihubungi, video tetap dibuat dengan aset yang ada, dan langkah video menuliskan alasannya. Paket ekspor menyertakan `aset-lisensi.txt` berisi daftar animasi yang dipakai dan lisensinya. Project lama menulis ulang semua adegannya satu kali agar bisa memakai aset.
+
 ## Mode Lemo (sinematik)
 
 Di pengaturan workspace, **Mesin video** bisa diganti dari "Cepat (Remotion)" ke "Sinematik (Lemo)". Pada mode Lemo, Claude menulis dan menjalankan animasi sungguhan (canvas, WebGL) memakai pustaka [lemo-opuscar](https://github.com/lemomo-ai/lemo-opuscar), lalu menyatukannya dengan suara Anda. Hasilnya jauh lebih hidup daripada SVG/CSS, tetapi lambat dan memakan kredit Claude.

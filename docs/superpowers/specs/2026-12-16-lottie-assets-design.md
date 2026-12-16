@@ -229,3 +229,14 @@ Scenes import one app-owned module: `import { Aset } from "./aset";`
 - Pin one character per project for visual continuity across scenes.
 - Colour swaps per style palette.
 - IconScout as a second source behind the same interface.
+
+## Changes made while building (Dec 16)
+
+These replace the parts above that say otherwise.
+
+- **Keywords:** the narration schema is unchanged. The video step asks Claude once per video for 1 to 3 English search words per scene (`lottie_auto::KEYWORDS_SYSTEM`, no tools) and caches them in `lottie-keywords.json`, keyed by the scenes' text, so new and old narrations work the same way and a narration edit refreshes them. If that call fails the video goes on with words taken from the scene text.
+- **A missing or changed asset** no longer stops the video: the scene whose asset is gone or whose sha256 changed is simply written again.
+- **Where the catalogue goes:** the catalogue and the Aset rules are part of each scene's input, not of the system prompt, so a scene without assets gets exactly the old input.
+- **Project file:** `Project.scene_assets` (asset ids by scene) and `Project.lottie_note` (why fewer assets were used, e.g. not connected) are saved after each video step, and shown on the video step.
+- **Free-only filter:** the search document asks only for the free public library (`searchPublicAnimations`), so there is no premium flag to filter in the app.
+- **Not checked against the real server yet:** the MCP tool's argument names (`query`, `variables`) and the GraphQL document are guesses until Task 1 runs with a real account.

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, type Settings, type ToolStatus, type YoutubeStatus } from "../api";
 
+import { LemoSetup } from "./LemoSetup";
+
 const TTS_MODELS = ["s3-pro", "s3-pro-free", "s2.1-pro", "s2.1-pro-free"];
 
 const TOOL_LABELS: Record<string, string> = {
@@ -245,6 +247,8 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
               {ytError}
             </p>
           )}
+
+          <LemoSetup settings={settings} onChange={setSettings} />
 
           <h3 className="dialog-sub">Alat yang dibutuhkan</h3>
           <ul className="tools">

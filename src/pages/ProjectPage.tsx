@@ -12,6 +12,7 @@ import {
 } from "../api";
 import type { Go, StartJob } from "../App";
 import { CaptionEditor } from "../components/CaptionEditor";
+import { LemoConfirm } from "../components/LemoConfirm";
 import { StepCard } from "../components/StepCard";
 import { UploadPanel } from "../components/UploadPanel";
 
@@ -74,6 +75,9 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
   const [error, setError] = useState<string | null>(null);
   const promptLoadedFor = useRef<string | null>(null);
   const [chain, setChain] = useState(false);
+  const [lemoStyle, setLemoStyle] = useState("");
+  const [lemoNames, setLemoNames] = useState<Record<string, string>>({});
+  const [confirmLemo, setConfirmLemo] = useState(false);
   const jobRef = useRef(job);
   jobRef.current = job;
 
@@ -96,18 +100,41 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
 
   useEffect(() => {
     api.listWorkspaces().then(
-      (all) => setWsName(all.find((w) => w.id === ws)?.name ?? "Workspace"),
+      (all) => {
+        const found = all.find((w) => w.id === ws);
+        setWsName(found?.name ?? "Workspace");
+        setLemoStyle(found?.lemo_style ?? "");
+      },
       () => undefined,
     );
   }, [ws]);
 
   const busy = job !== null;
+  const isLemo = view?.video_engine === "lemo";
+
+  useEffect(() => {
+    if (!isLemo) return;
+    api.listLemoStyles().then(
+      (list) => setLemoNames(Object.fromEntries(list.map((x) => [x.slug, x.name]))),
+      () => undefined,
+    );
+  }, [isLemo]);
+
+  // Steps "Jalankan semua" goes through. A Lemo video is slow and costs real credit, so it is
+  // never chained: the queue stops before it (video still empty) or skips it (video exists).
+  function autoSteps(v: ProjectView): Step[] {
+    if (v.video_engine !== "lemo") return AUTO;
+    const withoutVideo = AUTO.filter((x) => x !== "video");
+    return v.project.steps.video.status === "empty"
+      ? withoutVideo.filter((x) => x === "narration" || x === "audio")
+      : withoutVideo;
+  }
 
   // "Jalankan semua": each time the project reloads after a step, start the next one that is
   // not done. A step that failed (or was cancelled) records its error, which ends the chain.
   useEffect(() => {
     if (!chain || !view || jobRef.current) return;
-    const next = AUTO.find((s) => view.project.steps[s].status !== "done");
+    const next = autoSteps(view).find((s) => view.project.steps[s].status !== "done");
     if (!next || view.project.steps[next].error || (next === "narration" && !prompt.trim())) {
       setChain(false);
       return;
@@ -120,7 +147,7 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
 
   function startChain() {
     if (!view) return;
-    const next = AUTO.find((s) => view.project.steps[s].status !== "done");
+    const next = autoSteps(view).find((s) => view.project.steps[s].status !== "done");
     if (!next) return;
     if (next === "narration" && !prompt.trim()) {
       setError("Tulis prompt dulu");
@@ -146,8 +173,12 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
     void api.cancelJob();
   }
 
-  async function run(step: Step): Promise<boolean> {
+  async function run(step: Step, confirmed = false): Promise<boolean> {
     setError(null);
+    if (step === "video" && isLemo && !confirmed) {
+      setConfirmLemo(true);
+      return false;
+    }
     if (
       step === "upload" &&
       view?.youtube_video &&
@@ -195,13 +226,24 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
       </nav>
       <h1>{project.name}</h1>
 
+      <LemoConfirm
+        open={confirmLemo}
+        styleName={lemoNames[lemoStyle] ?? (lemoStyle || "belum dipilih")}
+        lastRun={view.lemo_run}
+        onCancel={() => setConfirmLemo(false)}
+        onConfirm={() => {
+          setConfirmLemo(false);
+          void run("video", true);
+        }}
+      />
+
       {error && (
         <p className="step-error" role="alert">
           {error}
         </p>
       )}
 
-      {AUTO.some((s) => project.steps[s].status !== "done") && (
+      {autoSteps(view).some((s) => project.steps[s].status !== "done") && (
         <div className="chain">
           {chain ? (
             <button type="button" className="btn" onClick={stopChain}>
@@ -215,6 +257,7 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
           <small className="muted">
             Narasi sampai caption berurutan tanpa menunggu. Berhenti bila ada langkah gagal. Unggah
             tetap Anda tekan sendiri.
+            {isLemo && " Video Lemo dijalankan sendiri (mahal dan lama)."}
           </small>
         </div>
       )}
@@ -322,6 +365,13 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                     Buka folder
                   </button>
                 </>
+              )}
+              {step === "video" && isLemo && view.lemo_run && !view.lemo_run.ok && (
+                <p className="step-error" role="alert">
+                  Percobaan Lemo terakhir gagal setelah {Math.max(1, Math.round(view.lemo_run.seconds / 60))} mnt
+                  dan biaya ${view.lemo_run.cost_usd.toFixed(2)}
+                  {view.lemo_run.error ? ": " + view.lemo_run.error : "."}
+                </p>
               )}
               {step === "video" && view.video_version !== null && (
                 <>

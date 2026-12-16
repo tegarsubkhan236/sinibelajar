@@ -963,3 +963,60 @@ input[type="checkbox"] {
 .style-note {
   margin: 12px 0 20px;
 }
+
+/* Lemo */
+
+.engine {
+  margin: 16px 0;
+  padding: 0;
+  border: 0;
+}
+
+.engine legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.lemo-cat h4 {
+  margin: 12px 0 6px;
+  color: var(--ink-soft);
+}
+
+.lemo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.lemo-card {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.lemo-card:hover {
+  border-color: var(--ink-soft);
+}
+
+.lemo-facts {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+
+button.link {
+  padding: 0;
+  font: inherit;
+  color: var(--ink);
+  text-decoration: underline;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}

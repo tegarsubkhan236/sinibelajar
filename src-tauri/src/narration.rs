@@ -4,6 +4,7 @@ use crate::claude;
 use crate::jobs::JobCtx;
 use crate::model::{Scene, Workspace};
 use crate::store::Store;
+use crate::styles;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -23,8 +24,12 @@ pub struct NarrationFile {
 
 /// The text sent to the AI. User text is copied verbatim.
 pub fn build_input(w: &Workspace, prompt: &str) -> String {
+    // Presets tell the writer which look the scene descriptions are for (no "foto" in a flat video).
+    let style = styles::find(&w.animation_style)
+        .map(|s| format!("\nGaya animasi: {} - {}", s.name, s.summary))
+        .unwrap_or_default();
     format!(
-        "Bahasa narasi: {}\n\nATURAN NARASI:\n{}\n\nATURAN VISUAL (untuk kolom \"visual\"):\n{}\n\nPERMINTAAN:\n{}\n",
+        "Bahasa narasi: {}\n\nATURAN NARASI:\n{}\n\nATURAN VISUAL (untuk kolom \"visual\"):\n{}{style}\n\nPERMINTAAN:\n{}\n",
         w.language, w.narration_rules, w.visual_rules, prompt
     )
 }
@@ -81,9 +86,16 @@ pub fn run(
     id: &str,
     ctx: &JobCtx,
     claude_model: Option<&str>,
+    learned: &str,
 ) -> Result<(), String> {
     run_with(store, ws, id, ctx, |input| {
-        claude::ask(SYSTEM, input, SCHEMA, claude_model, &ctx.cancel)
+        claude::ask(
+            SYSTEM,
+            &format!("{input}{learned}"),
+            SCHEMA,
+            claude_model,
+            &ctx.cancel,
+        )
     })
 }
 
@@ -102,9 +114,13 @@ mod tests {
             name: "IPA".to_string(),
             narration_rules: rules.to_string(),
             visual_rules: "gaya datar dan bersih".to_string(),
+            caption_rules: String::new(),
             language: "Indonesia".to_string(),
             aspect: Aspect::Landscape,
             voice_id: String::new(),
+            animation_style: "custom".to_string(),
+            video_engine: "remotion".to_string(),
+            lemo_style: String::new(),
         }
     }
 
@@ -140,7 +156,7 @@ mod tests {
     #[ignore = "memanggil Claude sungguhan"]
     fn live_narration_roundtrip() {
         let (_dir, store, ws, id) = setup("Jelaskan apa itu fotosintesis dalam dua adegan pendek.");
-        run(&store, &ws, &id, &ctx(), None).unwrap();
+        run(&store, &ws, &id, &ctx(), None, "").unwrap();
         let path = store.project_dir(&ws, &id).unwrap().join(FILE);
         let saved: NarrationFile = Store::read_json(&path).unwrap();
         println!("{} adegan: {:?}", saved.scenes.len(), saved.scenes);
@@ -155,6 +171,20 @@ mod tests {
         assert!(input.contains("Jelaskan \"sel\"\ndan `atom`"));
         assert!(input.contains("Indonesia"));
         assert!(input.contains("gaya datar dan bersih"));
+    }
+
+    #[test]
+    fn narration_input_mentions_the_style_for_presets_only() {
+        let custom = build_input(&workspace("aturan"), "minta");
+        assert!(!custom.contains("Gaya animasi"));
+        let mut w = workspace("aturan");
+        w.animation_style = "notebook".to_string();
+        let input = build_input(&w, "minta");
+        let style = crate::styles::find("notebook").unwrap();
+        assert!(input.contains(&format!("Gaya animasi: {} - {}", style.name, style.summary)));
+        assert!(input.contains("gaya datar dan bersih"));
+        w.animation_style = "hilang".to_string();
+        assert_eq!(build_input(&w, "minta"), custom);
     }
 
     #[test]

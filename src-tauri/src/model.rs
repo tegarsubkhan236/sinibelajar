@@ -27,9 +27,39 @@ pub struct Workspace {
     pub name: String,
     pub narration_rules: String,
     pub visual_rules: String,
+    /// Style notes for titles and descriptions (tone, required hashtags, words to avoid).
+    #[serde(default)]
+    pub caption_rules: String,
     pub language: String,
     pub aspect: Aspect,
     pub voice_id: String,
+    /// Id from the style catalogue; files from before styles existed load as `custom`.
+    #[serde(default = "custom_style")]
+    pub animation_style: String,
+    /// `remotion` (default) or `lemo`: which engine makes the video step.
+    #[serde(default = "remotion_engine")]
+    pub video_engine: String,
+    /// Lemo style slug; only used when `video_engine` is `lemo`.
+    #[serde(default)]
+    pub lemo_style: String,
+}
+
+pub const ENGINE_REMOTION: &str = "remotion";
+pub const ENGINE_LEMO: &str = "lemo";
+
+impl Workspace {
+    /// Only the exact value `lemo` selects the Lemo engine; anything else is Remotion.
+    pub fn uses_lemo(&self) -> bool {
+        self.video_engine == ENGINE_LEMO
+    }
+}
+
+fn remotion_engine() -> String {
+    ENGINE_REMOTION.to_string()
+}
+
+fn custom_style() -> String {
+    crate::styles::CUSTOM.to_string()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +69,8 @@ pub enum Step {
     Audio,
     Video,
     Combine,
+    Caption,
+    Upload,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -62,6 +94,10 @@ pub struct Steps {
     pub audio: StepState,
     pub video: StepState,
     pub combine: StepState,
+    #[serde(default)]
+    pub caption: StepState,
+    #[serde(default)]
+    pub upload: StepState,
 }
 
 impl Steps {
@@ -71,6 +107,8 @@ impl Steps {
             Step::Audio => &self.audio,
             Step::Video => &self.video,
             Step::Combine => &self.combine,
+            Step::Caption => &self.caption,
+            Step::Upload => &self.upload,
         }
     }
 
@@ -80,6 +118,8 @@ impl Steps {
             Step::Audio => &mut self.audio,
             Step::Video => &mut self.video,
             Step::Combine => &mut self.combine,
+            Step::Caption => &mut self.caption,
+            Step::Upload => &mut self.upload,
         }
     }
 }
@@ -135,8 +175,58 @@ mod tests {
             "\"combine\""
         );
         assert_eq!(
+            serde_json::to_string(&Step::Caption).unwrap(),
+            "\"caption\""
+        );
+        assert_eq!(
             serde_json::to_string(&StepStatus::Stale).unwrap(),
             "\"stale\""
         );
+    }
+
+    #[test]
+    fn files_saved_before_captions_existed_still_load() {
+        let steps: Steps = serde_json::from_str(
+            r#"{"narration":{"status":"done","error":null},"audio":{"status":"empty","error":null},"video":{"status":"empty","error":null},"combine":{"status":"empty","error":null}}"#,
+        )
+        .unwrap();
+        assert_eq!(steps.caption.status, StepStatus::Empty);
+        let ws: Workspace = serde_json::from_str(
+            r#"{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"16:9","voice_id":""}"#,
+        )
+        .unwrap();
+        assert_eq!(ws.caption_rules, "");
+    }
+
+    #[test]
+    fn workspace_without_animation_style_loads_as_custom() {
+        let ws: Workspace = serde_json::from_str(
+            r#"{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"16:9","voice_id":""}"#,
+        )
+        .unwrap();
+        assert_eq!(ws.animation_style, "custom");
+    }
+
+    #[test]
+    fn workspace_without_engine_fields_loads_as_remotion() {
+        let ws: Workspace = serde_json::from_str(
+            r#"{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"16:9","voice_id":""}"#,
+        )
+        .unwrap();
+        assert_eq!(ws.video_engine, ENGINE_REMOTION);
+        assert_eq!(ws.lemo_style, "");
+    }
+
+    #[test]
+    fn only_the_exact_lemo_engine_counts_as_lemo() {
+        let mut ws: Workspace = serde_json::from_str(
+            r#"{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"16:9","voice_id":""}"#,
+        )
+        .unwrap();
+        assert!(!ws.uses_lemo());
+        ws.video_engine = ENGINE_LEMO.to_string();
+        assert!(ws.uses_lemo());
+        ws.video_engine = "sesuatu-lain".to_string();
+        assert!(!ws.uses_lemo(), "unknown engines fall back to Remotion");
     }
 }

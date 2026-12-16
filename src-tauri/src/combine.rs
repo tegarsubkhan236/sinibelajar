@@ -13,12 +13,35 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 pub const FINAL_FILE: &str = "final.mp4";
+/// Sound effects of a Lemo film, kept apart from the voice and mixed in here.
+pub const SFX_FILE: &str = "sfx.wav";
+/// The effects arrive already at an even loudness (see `lemo_conform::conform_sfx`). While the
+/// voice speaks they are pushed down by a sidechain compressor, so they never mask a word.
+const SFX_DUCK: &str = "sidechaincompress=threshold=0.05:ratio=3:attack=15:release=300";
+/// Keeps the final mix from clipping.
+const MIX_LIMIT: &str = "alimiter=limit=0.95:level=disabled";
 const FPS: f64 = 30.0;
 
 /// ffmpeg arguments that mux `video` with `audio` (file, frames of its scene).
 /// Each track is padded with silence to its scene length so later scenes never drift.
 /// The video stream is copied, not re-encoded.
-pub fn ffmpeg_args(video: &Path, audio: &[(PathBuf, u32)], out: &Path) -> Vec<String> {
+///
+/// `video_secs` is the length of the video. Normally it equals the sum of the scene lengths and
+/// the video is copied. When the audio was made again and is now longer or shorter, the video
+/// is re-encoded to the audio length instead (last frame held, or cut).
+///
+/// An optional sound-effects track (`sfx`) is mixed under the voice. It is used only when the
+/// video matches the voice in length: after a new voice the picture has been stretched or cut,
+/// and the effects would land on the wrong frames.
+pub fn ffmpeg_args_sfx(
+    video: &Path,
+    audio: &[(PathBuf, u32)],
+    video_secs: f64,
+    sfx: Option<&Path>,
+    out: &Path,
+) -> Vec<String> {
+    let audio_secs = audio.iter().map(|(_, f)| *f as f64 / FPS).sum::<f64>();
+    let matches = (video_secs - audio_secs).abs() < 0.1;
     let mut args: Vec<String> = ["-y", "-loglevel", "error", "-i"]
         .iter()
         .map(|s| s.to_string())
@@ -37,10 +60,50 @@ pub fn ffmpeg_args(video: &Path, audio: &[(PathBuf, u32)], out: &Path) -> Vec<St
         labels.push_str(&format!("[a{i}]"));
     }
     graph.push_str(&format!("{labels}concat=n={}:v=0:a=1[aout]", audio.len()));
-    for a in ["-filter_complex", &graph, "-map", "0:v", "-map", "[aout]"] {
+    let mut audio_map = "[aout]";
+    if let (Some(sfx), true) = (sfx, matches) {
+        args.push("-i".to_string());
+        args.push(sfx.to_string_lossy().to_string());
+        let n = audio.len() + 1;
+        graph.push_str(&format!(
+            ";[aout]asplit=2[vo][vsc];[{n}:a][vsc]{SFX_DUCK}[fx];[vo][fx]amix=inputs=2:duration=first:normalize=0,{MIX_LIMIT}[amixed]"
+        ));
+        audio_map = "[amixed]";
+    }
+    let video_map = if matches {
+        "0:v".to_string()
+    } else {
+        // Hold the last frame if the audio is longer; the -t below cuts it if shorter.
+        let extra = (audio_secs - video_secs).max(0.0);
+        graph.push_str(&format!(
+            ";[0:v]tpad=stop_mode=clone:stop_duration={extra:.3}[vout]"
+        ));
+        "[vout]".to_string()
+    };
+    for a in [
+        "-filter_complex",
+        &graph,
+        "-map",
+        &video_map,
+        "-map",
+        audio_map,
+    ] {
         args.push(a.to_string());
     }
-    for a in ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"] {
+    if matches {
+        for a in ["-c:v", "copy"] {
+            args.push(a.to_string());
+        }
+    } else {
+        for a in [
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        ] {
+            args.push(a.to_string());
+        }
+        args.push("-t".to_string());
+        args.push(format!("{audio_secs:.3}"));
+    }
+    for a in ["-c:a", "aac", "-b:a", "192k"] {
         args.push(a.to_string());
     }
     args.push(out.to_string_lossy().to_string());
@@ -78,7 +141,10 @@ pub fn run(store: &Store, ws: &str, id: &str, ctx: &JobCtx) -> Result<(), String
     (ctx.progress)(0.1, "Menggabungkan video dan suara…");
     let part = dir.join("final.part.mp4");
     let mut cmd = process::command("ffmpeg");
-    cmd.args(ffmpeg_args(&video, &audio, &part));
+    let video_secs = probe_duration(&video)?;
+    let sfx = dir.join(SFX_FILE);
+    let sfx = sfx.is_file().then_some(sfx.as_path());
+    cmd.args(ffmpeg_args_sfx(&video, &audio, video_secs, sfx, &part));
     let result = process::run(
         cmd,
         None,
@@ -125,6 +191,15 @@ pub fn probe_duration(file: &Path) -> Result<f64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ffmpeg_args(
+        video: &Path,
+        audio: &[(PathBuf, u32)],
+        video_secs: f64,
+        out: &Path,
+    ) -> Vec<String> {
+        ffmpeg_args_sfx(video, audio, video_secs, None, out)
+    }
 
     fn make_audio(path: &Path, secs: &str) {
         let ok = crate::process::command("ffmpeg")
@@ -201,6 +276,7 @@ mod tests {
         let args = ffmpeg_args(
             Path::new("v.mp4"),
             &[(PathBuf::from("a.mp3"), 60), (PathBuf::from("b.mp3"), 45)],
+            3.5,
             Path::new("out.mp4"),
         );
         let text = args.join(" ");
@@ -209,6 +285,61 @@ mod tests {
         assert!(text.contains("concat=n=2:v=0:a=1"), "{text}");
         assert!(text.contains("-c:v copy"), "{text}");
         assert_eq!(args.last().unwrap(), "out.mp4");
+    }
+
+    #[test]
+    fn copies_the_video_when_lengths_match_and_reencodes_when_not() {
+        let tracks = [(PathBuf::from("a.mp3"), 60)];
+        let same = ffmpeg_args(Path::new("v.mp4"), &tracks, 2.0, Path::new("o.mp4")).join(" ");
+        assert!(
+            same.contains("-c:v copy") && !same.contains("tpad"),
+            "{same}"
+        );
+        let longer = ffmpeg_args(Path::new("v.mp4"), &tracks, 1.0, Path::new("o.mp4")).join(" ");
+        assert!(
+            longer.contains("tpad=stop_mode=clone:stop_duration=1.000"),
+            "{longer}"
+        );
+        assert!(
+            longer.contains("libx264") && longer.contains("-t 2.000"),
+            "{longer}"
+        );
+    }
+
+    fn mux_with_video_of(video_secs: &str, scene_frames: u32, audio_secs: &str) -> f64 {
+        let dir = tempfile::tempdir().unwrap();
+        let v = dir.path().join("v.mp4");
+        let a = dir.path().join("a.mp3");
+        let out = dir.path().join("out.mp4");
+        make_video(&v, video_secs);
+        make_audio(&a, audio_secs);
+        let mut cmd = process::command("ffmpeg");
+        cmd.args(ffmpeg_args(
+            &v,
+            &[(a, scene_frames)],
+            probe_duration(&v).unwrap(),
+            &out,
+        ));
+        process::run(
+            cmd,
+            None,
+            &AtomicBool::new(false),
+            Duration::from_secs(60),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(streams(&out), vec!["audio", "video"]);
+        probe_duration(&out).unwrap()
+    }
+
+    #[test]
+    fn stale_video_is_stretched_or_cut_to_the_new_audio_length() {
+        // Voice got longer: 2s video, 3s of audio -> 3s file.
+        let longer = mux_with_video_of("2", 90, "2.9");
+        assert!((longer - 3.0).abs() < 0.15, "got {longer}");
+        // Voice got shorter: 3s video, 1s of audio -> 1s file.
+        let shorter = mux_with_video_of("3", 30, "0.9");
+        assert!((shorter - 1.0).abs() < 0.15, "got {shorter}");
     }
 
     #[test]
@@ -222,7 +353,7 @@ mod tests {
         make_audio(&a1, "1");
         make_audio(&a2, "0.9");
         let mut cmd = process::command("ffmpeg");
-        cmd.args(ffmpeg_args(&v, &[(a1, 60), (a2, 30)], &out));
+        cmd.args(ffmpeg_args(&v, &[(a1, 60), (a2, 30)], 3.0, &out));
         process::run(
             cmd,
             None,
@@ -247,9 +378,13 @@ mod tests {
                 name: "W".to_string(),
                 narration_rules: String::new(),
                 visual_rules: String::new(),
+                caption_rules: String::new(),
                 language: "Indonesia".to_string(),
                 aspect: crate::model::Aspect::Landscape,
                 voice_id: String::new(),
+                animation_style: "custom".to_string(),
+                video_engine: "remotion".to_string(),
+                lemo_style: String::new(),
             })
             .unwrap();
         let p = store.create_project(&ws.id, "P").unwrap();
@@ -280,6 +415,133 @@ mod tests {
         run(&store, &ws.id, &p.id, &ctx).unwrap();
         assert_eq!(streams(&dir.join(FINAL_FILE)), vec!["audio", "video"]);
         assert!(!dir.join("final.part.mp4").exists());
+    }
+
+    #[test]
+    fn sfx_is_mixed_under_the_voice_only_when_lengths_match() {
+        let tracks = [(PathBuf::from("a.mp3"), 60)];
+        let sfx = Path::new("sfx.wav");
+        let with = ffmpeg_args_sfx(
+            Path::new("v.mp4"),
+            &tracks,
+            2.0,
+            Some(sfx),
+            Path::new("o.mp4"),
+        )
+        .join(" ");
+        assert!(with.contains("-i sfx.wav"), "{with}");
+        assert!(with.contains("sidechaincompress"), "{with}");
+        assert!(with.contains("alimiter"), "{with}");
+        assert!(
+            with.contains("amix=inputs=2:duration=first:normalize=0"),
+            "{with}"
+        );
+        assert!(with.contains("-map [amixed]"), "{with}");
+        // The video is out of step with the voice (a new voice was made): effects would land
+        // on the wrong picture, so they are left out.
+        let off = ffmpeg_args_sfx(
+            Path::new("v.mp4"),
+            &tracks,
+            5.0,
+            Some(sfx),
+            Path::new("o.mp4"),
+        )
+        .join(" ");
+        assert!(!off.contains("sfx.wav") && !off.contains("amix"), "{off}");
+        let none =
+            ffmpeg_args_sfx(Path::new("v.mp4"), &tracks, 2.0, None, Path::new("o.mp4")).join(" ");
+        assert!(
+            !none.contains("amix") && none.contains("-map [aout]"),
+            "{none}"
+        );
+    }
+
+    fn max_volume_db(file: &Path) -> f64 {
+        let out = process::output_of_args(
+            "ffmpeg",
+            &[
+                "-i",
+                &file.to_string_lossy(),
+                "-af",
+                "volumedetect",
+                "-vn",
+                "-f",
+                "null",
+                "-",
+            ],
+        )
+        .unwrap();
+        let line = out.lines().find(|l| l.contains("max_volume:")).unwrap();
+        line.split("max_volume:")
+            .nth(1)
+            .unwrap()
+            .trim()
+            .trim_end_matches(" dB")
+            .parse()
+            .unwrap()
+    }
+
+    #[test]
+    fn run_mixes_sfx_wav_into_the_final_audio() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path().join("library"));
+        let ws = store
+            .save_workspace(crate::model::Workspace {
+                id: String::new(),
+                name: "W".to_string(),
+                narration_rules: String::new(),
+                visual_rules: String::new(),
+                caption_rules: String::new(),
+                language: "Indonesia".to_string(),
+                aspect: crate::model::Aspect::Landscape,
+                voice_id: String::new(),
+                animation_style: "custom".to_string(),
+                video_engine: "lemo".to_string(),
+                lemo_style: String::new(),
+            })
+            .unwrap();
+        let p = store.create_project(&ws.id, "P").unwrap();
+        let dir = store.project_dir(&ws.id, &p.id).unwrap();
+        let ctx = JobCtx {
+            cancel: std::sync::Arc::new(AtomicBool::new(false)),
+            progress: Box::new(|_, _| {}),
+        };
+        make_video(&dir.join("video.mp4"), "2");
+        fs::create_dir_all(dir.join("audio")).unwrap();
+        make_audio(&dir.join("audio/s1.mp3"), "2");
+        Store::write_json(
+            &dir.join(tts::AUDIO_FILE),
+            &vec![AudioTrack {
+                file: "s1.mp3".to_string(),
+                duration_secs: 2.0,
+            }],
+        )
+        .unwrap();
+
+        // The narration here is silence, so any sound in the result comes from the effects.
+        run(&store, &ws.id, &p.id, &ctx).unwrap();
+        assert!(max_volume_db(&dir.join(FINAL_FILE)) < -80.0);
+
+        let ok = crate::process::command("ffmpeg")
+            .args([
+                "-y",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:d=2",
+            ])
+            .arg(dir.join(SFX_FILE))
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        run(&store, &ws.id, &p.id, &ctx).unwrap();
+        let peak = max_volume_db(&dir.join(FINAL_FILE));
+        assert!(peak > -30.0, "peak {peak}");
+        assert!(peak <= -0.3, "the mix must not clip: {peak}");
+        assert_eq!(streams(&dir.join(FINAL_FILE)), vec!["audio", "video"]);
     }
 
     #[test]

@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, errorText, STEPS, type Aspect, type Project, type Workspace } from "../api";
+import {
+  api,
+  errorText,
+  type Aspect,
+  type LemoStatus,
+  type Project,
+  type Workspace,
+} from "../api";
 import type { Go } from "../App";
+import { LemoPicker } from "../components/LemoPicker";
+import { StylePicker } from "../components/StylePicker";
+import { PipelineDots, StatusPill } from "../components/ui";
+import { pipelineCells, projectStatus, stepsDone } from "../lib/pipeline";
+import { VoicePicker } from "../components/VoicePicker";
 
 const ASPECTS: { value: Aspect; label: string }[] = [
   { value: "16:9", label: "16:9, layar lebar (1280x720)" },
@@ -8,17 +20,25 @@ const ASPECTS: { value: Aspect; label: string }[] = [
   { value: "1:1", label: "1:1, persegi (720x720)" },
 ];
 
-function doneCount(p: Project): number {
-  return STEPS.filter((s) => p.steps[s].status === "done").length;
-}
+/**
+ * The visual rules every workspace was created with before animation styles existed. Under a preset
+ * style this text ("flat, light background, no decoration") contradicts the style, so it is cleared
+ * when a preset is picked; anything the user edited stays.
+ */
+const OLD_DEFAULT_VISUAL_RULES =
+  "Gaya datar dan bersih, latar terang, warna solid, teks besar yang mudah dibaca, " +
+  "diagram sederhana tanpa banyak hiasan.";
 
-export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
+export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved: () => void }) {
   const [saved, setSaved] = useState<Workspace | null>(null);
   const [draft, setDraft] = useState<Workspace | null>(null);
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState(false);
+  const [pickedName, setPickedName] = useState<string | null>(null);
+  const [styleIds, setStyleIds] = useState<string[] | null>(null);
+  const [lemo, setLemo] = useState<LemoStatus | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -38,6 +58,16 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    api
+      .listStyles()
+      .then((list) => setStyleIds(list.map((s) => s.id)))
+      .catch(() => setStyleIds([]));
+  }, []);
+
+  useEffect(() => {
+    api.getLemoStatus().then(setLemo, () => setLemo(null));
+  }, []);
 
   const dirty = saved !== null && draft !== null && JSON.stringify(saved) !== JSON.stringify(draft);
 
@@ -48,6 +78,7 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
       const next = await api.saveWorkspace({ ...draft, name: draft.name.trim() });
       setSaved(next);
       setDraft(next);
+      onSaved();
       setSavedNote(true);
       setTimeout(() => setSavedNote(false), 2500);
     } catch (e) {
@@ -78,18 +109,37 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
     }
   }
 
+  async function removeWorkspace() {
+    const label = saved?.name ?? "ini";
+    if (!window.confirm(`Hapus workspace "${label}" beserta semua project di dalamnya?`)) return;
+    try {
+      await api.deleteWorkspace(ws);
+      go({ page: "library" });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  function pickStyle(id: string) {
+    setDraft((d) => {
+      if (!d) return d;
+      const clear = id !== "custom" && d.visual_rules.trim() === OLD_DEFAULT_VISUAL_RULES;
+      return { ...d, animation_style: id, visual_rules: clear ? "" : d.visual_rules };
+    });
+  }
+
   function set<K extends keyof Workspace>(key: K, value: Workspace[K]) {
     setDraft((d) => (d ? { ...d, [key]: value } : d));
   }
 
   return (
     <>
-      <nav className="crumbs" aria-label="Lokasi">
-        <button className="crumb" onClick={() => go({ page: "library" })}>
-          Semua workspace
+      <div className="page-head">
+        <h1>{saved?.name ?? "Workspace"}</h1>
+        <button className="btn btn-quiet" onClick={() => void removeWorkspace()}>
+          Hapus workspace
         </button>
-      </nav>
-      <h1>{saved?.name ?? "Workspace"}</h1>
+      </div>
 
       {error && (
         <p className="step-error" role="alert">
@@ -97,6 +147,8 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
         </p>
       )}
 
+      <div className="ws-grid">
+      <div className="card pad ws-rules">
       {draft && (
         <form
           className="rules"
@@ -120,14 +172,75 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
             />
             <small>Gaya bahasa, panjang video, dan siapa penontonnya.</small>
           </label>
+          <fieldset className="engine">
+            <legend>Mesin video</legend>
+            <label className="upload-check">
+              <input
+                type="radio"
+                name="video-engine"
+                checked={draft.video_engine !== "lemo"}
+                onChange={() => set("video_engine", "remotion")}
+              />
+              <span>
+                Cepat (Remotion)
+                <small>Animasi dari kode SVG dan CSS. Murah dan cepat, tetapi gerakannya lebih kaku.</small>
+              </span>
+            </label>
+            <label className="upload-check">
+              <input
+                type="radio"
+                name="video-engine"
+                checked={draft.video_engine === "lemo"}
+                onChange={() => set("video_engine", "lemo")}
+              />
+              <span>
+                Sinematik (Lemo)
+                <small>Animasi sungguhan (canvas, WebGL) dengan gaya film. Lambat dan mahal.</small>
+              </span>
+            </label>
+          </fieldset>
+          {draft.video_engine === "lemo" ? (
+            <>
+              {lemo && !lemo.ready && (
+                <p className="notice" role="status">
+                  Lemo belum siap. Buka Pengaturan (di bagian atas) untuk memasangnya dan memberi izin.
+                </p>
+              )}
+              <LemoPicker selected={draft.lemo_style} onPick={(slug) => set("lemo_style", slug)} />
+            </>
+          ) : (
+            <>
+              <StylePicker selected={draft.animation_style} onPick={pickStyle} />
+              <p className="muted style-note">
+                Berlaku untuk video yang dibuat atau dibuat ulang setelah ini; video yang sudah ada tidak
+                berubah.
+              </p>
+            </>
+          )}
           <label className="field">
-            <span>Aturan visual</span>
+            <span>
+              {draft.video_engine === "lemo"
+                ? "Catatan arahan visual (opsional)"
+                : styleIds !== null && styleIds.includes(draft.animation_style)
+                  ? "Catatan visual tambahan (opsional)"
+                  : "Aturan visual"}
+            </span>
             <textarea
               rows={4}
               value={draft.visual_rules}
               onChange={(e) => set("visual_rules", e.target.value)}
             />
             <small>Warna, gaya gambar, dan ukuran teks pada animasi.</small>
+          </label>
+          <label className="field">
+            <span>Aturan caption</span>
+            <textarea
+              rows={3}
+              value={draft.caption_rules}
+              placeholder="Contoh: sapa penonton dengan &quot;adik-adik&quot;, selalu pakai #BelajarIPA, hindari kata &quot;rahasia&quot;."
+              onChange={(e) => set("caption_rules", e.target.value)}
+            />
+            <small>Gaya judul dan deskripsi untuk memposting video, termasuk hashtag wajib.</small>
           </label>
           <div className="field-row">
             <label className="field">
@@ -153,6 +266,18 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
               onChange={(e) => set("voice_id", e.target.value)}
             />
           </label>
+          <VoicePicker
+            selected={draft.voice_id}
+            onPick={(voice) => {
+              set("voice_id", voice.id);
+              setPickedName(voice.title);
+            }}
+          />
+          {pickedName && draft.voice_id !== saved?.voice_id && (
+            <p className="muted" role="status">
+              Suara "{pickedName}" dipilih. Klik "Simpan aturan" untuk memakainya.
+            </p>
+          )}
           <div className="form-actions">
             <button className="btn btn-primary" type="submit" disabled={!dirty || !draft.name.trim()}>
               Simpan aturan
@@ -161,10 +286,12 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
           </div>
         </form>
       )}
+      </div>
 
-      <h2 className="section-title">Project</h2>
+      <aside className="card ws-projects">
+      <div className="card-head">Project</div>
       <form
-        className="inline-form"
+        className="inline-form pad"
         onSubmit={(e) => {
           e.preventDefault();
           void addProject();
@@ -185,21 +312,42 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
       </form>
 
       {projects && projects.length === 0 && (
-        <p className="empty">Belum ada project. Beri nama di atas, lalu tulis prompt narasinya.</p>
+        <p className="pad muted">Belum ada project. Beri nama di atas, lalu tulis prompt narasinya.</p>
       )}
-      <ul className="rows">
-        {projects?.map((p) => (
-          <li key={p.id} className="row">
-            <button className="row-main" onClick={() => go({ page: "project", ws, project: p.id })}>
-              <span className="row-title">{p.name}</span>
-              <span className="row-meta">{doneCount(p)} dari 4 langkah selesai</span>
-            </button>
-            <button className="btn btn-quiet" onClick={() => void removeProject(p)}>
-              Hapus
-            </button>
-          </li>
-        ))}
-      </ul>
+      {projects && projects.length > 0 && (
+        <table className="table table-compact">
+          <tbody>
+            {projects.map((p) => {
+              const status = projectStatus(p, null);
+              return (
+                <tr key={p.id}>
+                  <td className="cell-name">
+                    <button
+                      className="link"
+                      title={p.name}
+                      onClick={() => go({ page: "project", ws, project: p.id })}
+                    >
+                      {p.name}
+                    </button>
+                    <PipelineDots cells={pipelineCells(p, null)} />
+                    <small className="muted">{stepsDone(p)} dari 6 langkah selesai</small>
+                  </td>
+                  <td className="cell-status">
+                    <StatusPill tone={status.tone}>{status.label}</StatusPill>
+                  </td>
+                  <td className="cell-act">
+                    <button className="btn btn-quiet" onClick={() => void removeProject(p)}>
+                      Hapus
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      </aside>
+      </div>
     </>
   );
 }

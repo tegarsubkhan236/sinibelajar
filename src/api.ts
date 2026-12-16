@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Aspect = "16:9" | "9:16" | "1:1";
-export type Step = "narration" | "audio" | "video" | "combine";
+export type Step = "narration" | "audio" | "video" | "combine" | "caption" | "upload";
 export type StepStatus = "empty" | "done" | "stale";
 
 export interface Workspace {
@@ -10,9 +10,44 @@ export interface Workspace {
   name: string;
   narration_rules: string;
   visual_rules: string;
+  caption_rules: string;
   language: string;
   aspect: Aspect;
   voice_id: string;
+  animation_style: string;
+  /** `remotion` (default) or `lemo`. */
+  video_engine: "remotion" | "lemo";
+  /** Lemo style slug, used when `video_engine` is `lemo`. */
+  lemo_style: string;
+}
+
+export type LibraryState = "missing" | "ready" | "outdated";
+
+export interface LemoStatus {
+  tools: ToolStatus[];
+  library: LibraryState;
+  deps: boolean;
+  ready: boolean;
+  home: string;
+}
+
+export interface LemoRun {
+  style: string;
+  commit: string;
+  started_at: number;
+  seconds: number;
+  cost_usd: number;
+  turns: number;
+  ok: boolean;
+  error: string | null;
+  /** False when the run was stopped before Claude reported a cost. */
+  cost_known: boolean;
+}
+
+export interface LemoStyle {
+  slug: string;
+  name: string;
+  category: string;
 }
 
 export interface StepState {
@@ -46,11 +81,93 @@ export interface ProjectView {
   dir: string;
   video_version: number | null;
   final_version: number | null;
+  thumbnail_version: number | null;
+  /** Uploading again updates the video on YouTube instead of adding a new one. */
+  upload_updates: boolean;
+  caption: CaptionFile | null;
+  upload_options: UploadOptions;
+  youtube_video: Uploaded | null;
+  /** Which engine the video step uses for this workspace. */
+  video_engine: "remotion" | "lemo";
+  /** The last Lemo run of this project, also a failed one. */
+  lemo_run: LemoRun | null;
+}
+
+export interface VideoStats {
+  views: number;
+  likes: number | null;
+  comments: number | null;
+  /** Real status on YouTube. */
+  privacy: string;
+}
+
+export interface ChannelRow {
+  workspace: string;
+  workspace_name: string;
+  project: string;
+  project_name: string;
+  video_id: string;
+  url: string;
+  title: string;
+  /** Unix seconds. */
+  uploaded_at: number;
+  publish_at: string | null;
+  stats: VideoStats | null;
+  missing: boolean;
+}
+
+export interface LearningExample {
+  title: string;
+  hook: string;
+  views: number;
+  likes: number | null;
+}
+
+export interface Learning {
+  enabled: boolean;
+  measured: number;
+  needed: number;
+  examples: LearningExample[];
+}
+
+export interface ChannelReport {
+  fetched_at: number | null;
+  rows: ChannelRow[];
+}
+
+export type Privacy = "private" | "unlisted" | "public";
+
+export interface UploadOptions {
+  privacy: Privacy;
+  /** UTC time like 2026-12-20T10:00:00Z; the video stays private until then. */
+  publish_at: string | null;
+  synthetic: boolean;
+}
+
+export interface Uploaded {
+  video_id: string;
+  url: string;
+  title: string;
+  privacy: Privacy;
+  publish_at: string | null;
+  uploaded_at: string;
+  /** Why YouTube has no custom thumbnail for it, if it could not be set. */
+  thumbnail_note: string | null;
+}
+
+export interface StyleInfo {
+  id: string;
+  name: string;
+  summary: string;
 }
 
 export interface Settings {
   tts_model: string;
   claude_model: string;
+  learn_from_channel: boolean;
+  claude_reads_skills: boolean;
+  lemo_budget_usd: number;
+  lemo_consent: boolean;
   has_fish_key: boolean;
 }
 
@@ -75,12 +192,70 @@ export interface JobFinished {
   error: string | null;
 }
 
-export const STEPS: Step[] = ["narration", "audio", "video", "combine"];
+export interface YoutubeChannel {
+  id: string;
+  title: string;
+}
+
+export interface YoutubeStatus {
+  has_client: boolean;
+  client_id: string;
+  connected: boolean;
+  channel: YoutubeChannel | null;
+}
+
+export interface CaptionOption {
+  style: string;
+  title: string;
+  hook: string;
+  description: string;
+  hashtags: string[];
+}
+
+export interface CaptionFile {
+  options: CaptionOption[];
+  chosen: number;
+}
+
+/** YouTube's limits (characters) and the number of hashtags worth using. */
+export const CAPTION_LIMITS = { title: 100, description: 5000, hashtags: 5 };
+
+export interface Voice {
+  id: string;
+  title: string;
+  description: string;
+  tags: string[];
+  sample_url: string | null;
+  likes: number;
+}
+
+export interface VoicePage {
+  voices: Voice[];
+  has_more: boolean;
+}
+
+export const STEPS: Step[] = ["narration", "audio", "video", "combine", "caption", "upload"];
 
 /** Steps that the backend can run so far. Grows as each step is built. */
-export const IMPLEMENTED: Step[] = ["narration", "audio", "video", "combine"];
+export const IMPLEMENTED: Step[] = ["narration", "audio", "video", "combine", "caption", "upload"];
 
 export const api = {
+  getYoutubeStatus: () => invoke<YoutubeStatus>("get_youtube_status"),
+  saveYoutubeClient: (clientId: string, clientSecret: string | null) =>
+    invoke<YoutubeStatus>("save_youtube_client", { clientId, clientSecret }),
+  connectYoutube: () => invoke<YoutubeChannel>("connect_youtube"),
+  disconnectYoutube: () => invoke<YoutubeStatus>("disconnect_youtube"),
+  exportPackage: (workspace: string, project: string) =>
+    invoke<string>("export_package", { workspace, project }),
+  getLearning: () => invoke<Learning>("get_learning"),
+  listChannelVideos: () => invoke<ChannelReport>("list_channel_videos"),
+  refreshChannelVideos: () => invoke<ChannelReport>("refresh_channel_videos"),
+  saveUploadOptions: (workspace: string, project: string, options: UploadOptions) =>
+    invoke<UploadOptions>("save_upload_options", { workspace, project, options }),
+  saveCaption: (workspace: string, project: string, caption: CaptionFile) =>
+    invoke<CaptionFile>("save_caption", { workspace, project, caption }),
+  listVoices: (query: string, language: string, page: number) =>
+    invoke<VoicePage>("list_voices", { query, language, page }),
   listWorkspaces: () => invoke<Workspace[]>("list_workspaces"),
   saveWorkspace: (workspace: Workspace) =>
     invoke<Workspace>("save_workspace", { workspace }),
@@ -100,18 +275,30 @@ export const api = {
     prompt: string | null,
   ) => invoke<void>("run_step", { workspace, project, step, prompt }),
   cancelJob: () => invoke<void>("cancel_job"),
+  listStyles: () => invoke<StyleInfo[]>("list_styles"),
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (
     tts_model: string,
     claude_model: string,
+    learn_from_channel: boolean,
+    claude_reads_skills: boolean,
+    lemo_budget_usd: number,
+    lemo_consent: boolean,
     fish_key: string | null,
   ) =>
     invoke<void>("save_settings", {
       ttsModel: tts_model,
       claudeModel: claude_model,
+      learnFromChannel: learn_from_channel,
+      claudeReadsSkills: claude_reads_skills,
+      lemoBudgetUsd: lemo_budget_usd,
+      lemoConsent: lemo_consent,
       fishKey: fish_key,
     }),
   checkTools: () => invoke<ToolStatus[]>("check_tools"),
+  getLemoStatus: () => invoke<LemoStatus>("get_lemo_status"),
+  listLemoStyles: () => invoke<LemoStyle[]>("list_lemo_styles"),
+  installLemo: () => invoke<void>("install_lemo"),
 };
 
 export function onJobProgress(cb: (e: JobProgress) => void): Promise<UnlistenFn> {
@@ -120,6 +307,19 @@ export function onJobProgress(cb: (e: JobProgress) => void): Promise<UnlistenFn>
 
 export function onJobFinished(cb: (e: JobFinished) => void): Promise<UnlistenFn> {
   return listen<JobFinished>("job-finished", (e) => cb(e.payload));
+}
+
+export interface LemoInstallProgress {
+  value: number;
+  message: string;
+}
+
+export function onLemoInstallProgress(cb: (e: LemoInstallProgress) => void): Promise<UnlistenFn> {
+  return listen<LemoInstallProgress>("lemo-install-progress", (e) => cb(e.payload));
+}
+
+export function onLemoInstallFinished(cb: (error: string | null) => void): Promise<UnlistenFn> {
+  return listen<{ error: string | null }>("lemo-install-finished", (e) => cb(e.payload.error));
 }
 
 export function errorText(e: unknown): string {

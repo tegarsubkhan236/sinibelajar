@@ -1,6 +1,13 @@
 use crate::model::{Step, StepStatus, Steps};
 
-const ORDER: [Step; 4] = [Step::Narration, Step::Audio, Step::Video, Step::Combine];
+const ORDER: [Step; 6] = [
+    Step::Narration,
+    Step::Audio,
+    Step::Video,
+    Step::Combine,
+    Step::Caption,
+    Step::Upload,
+];
 
 fn position(step: Step) -> usize {
     ORDER
@@ -10,10 +17,14 @@ fn position(step: Step) -> usize {
 }
 
 /// A step can run once the step before it is `Done` (narration can always run).
+/// Combine is the exception: it also accepts an out-of-date video, see below.
 pub fn can_run(s: &Steps, step: Step) -> bool {
-    match position(step) {
-        0 => true,
-        i => s.get(ORDER[i - 1]).status == StepStatus::Done,
+    match step {
+        Step::Narration => true,
+        // The video may be out of date after a new voice: combining it anyway is allowed
+        // as long as it exists and the audio is current.
+        Step::Combine => s.video.status != StepStatus::Empty && s.audio.status == StepStatus::Done,
+        _ => s.get(ORDER[position(step) - 1]).status == StepStatus::Done,
     }
 }
 
@@ -42,7 +53,7 @@ mod tests {
 
     fn all_done() -> Steps {
         let mut s = Steps::default();
-        for step in [Step::Narration, Step::Audio, Step::Video, Step::Combine] {
+        for step in ORDER {
             s.get_mut(step).status = StepStatus::Done;
         }
         s
@@ -61,6 +72,52 @@ mod tests {
         assert!(!can_run(&s, Step::Audio));
         s.narration.status = StepStatus::Done;
         assert!(can_run(&s, Step::Audio));
+    }
+
+    #[test]
+    fn combine_may_use_a_stale_video_when_the_audio_is_fresh() {
+        let mut s = all_done();
+        s.audio.status = StepStatus::Done;
+        s.video.status = StepStatus::Stale;
+        assert!(can_run(&s, Step::Combine));
+        s.video.status = StepStatus::Empty;
+        assert!(!can_run(&s, Step::Combine), "no video to combine yet");
+        s.video.status = StepStatus::Stale;
+        s.audio.status = StepStatus::Stale;
+        assert!(
+            !can_run(&s, Step::Combine),
+            "stale audio is not worth combining"
+        );
+    }
+
+    #[test]
+    fn video_still_needs_fresh_audio() {
+        let mut s = all_done();
+        s.audio.status = StepStatus::Stale;
+        assert!(!can_run(&s, Step::Video));
+    }
+
+    #[test]
+    fn caption_comes_after_combine_and_goes_stale_with_earlier_steps() {
+        let mut s = all_done();
+        s.combine.status = StepStatus::Empty;
+        assert!(!can_run(&s, Step::Caption));
+        s.combine.status = StepStatus::Done;
+        assert!(can_run(&s, Step::Caption));
+        succeed(&mut s, Step::Narration);
+        assert_eq!(s.caption.status, StepStatus::Stale);
+        assert_eq!(s.combine.status, StepStatus::Stale);
+    }
+
+    #[test]
+    fn upload_needs_the_caption_and_goes_stale_with_earlier_steps() {
+        let mut s = all_done();
+        s.caption.status = StepStatus::Empty;
+        assert!(!can_run(&s, Step::Upload));
+        s.caption.status = StepStatus::Done;
+        assert!(can_run(&s, Step::Upload));
+        succeed(&mut s, Step::Caption);
+        assert_eq!(s.upload.status, StepStatus::Stale);
     }
 
     #[test]

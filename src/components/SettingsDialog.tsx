@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { api, errorText, type Settings, type ToolStatus } from "../api";
+import { api, errorText, type Settings, type ToolStatus, type YoutubeStatus } from "../api";
+
+import { LemoSetup } from "./LemoSetup";
 
 const TTS_MODELS = ["s3-pro", "s3-pro-free", "s2.1-pro", "s2.1-pro-free"];
 
@@ -23,6 +25,11 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
   const [fishKey, setFishKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [yt, setYt] = useState<YoutubeStatus | null>(null);
+  const [ytId, setYtId] = useState("");
+  const [ytSecret, setYtSecret] = useState("");
+  const [ytBusy, setYtBusy] = useState<"save" | "connect" | "disconnect" | null>(null);
+  const [ytError, setYtError] = useState<string | null>(null);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -30,12 +37,34 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
     if (open && !dialog.open) {
       setFishKey("");
       setError(null);
+      setYtSecret("");
+      setYtError(null);
       api.getSettings().then(setSettings, (e) => setError(errorText(e)));
+      api.getYoutubeStatus().then(
+        (s) => {
+          setYt(s);
+          setYtId(s.client_id);
+        },
+        (e) => setYtError(errorText(e)),
+      );
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
     }
   }, [open]);
+
+  async function ytRun<T>(kind: "save" | "connect" | "disconnect", action: () => Promise<T>) {
+    setYtBusy(kind);
+    setYtError(null);
+    try {
+      await action();
+      setYt(await api.getYoutubeStatus());
+    } catch (e) {
+      setYtError(errorText(e));
+    } finally {
+      setYtBusy(null);
+    }
+  }
 
   async function save() {
     if (!settings) return;
@@ -45,6 +74,10 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
       await api.saveSettings(
         settings.tts_model,
         settings.claude_model,
+        settings.learn_from_channel,
+        settings.claude_reads_skills,
+        settings.lemo_budget_usd,
+        settings.lemo_consent,
         fishKey.trim() || null,
       );
       onClose();
@@ -101,6 +134,121 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
               onChange={(e) => setSettings({ ...settings, claude_model: e.target.value })}
             />
           </label>
+
+          <label className="upload-check">
+            <input
+              type="checkbox"
+              checked={settings.learn_from_channel}
+              onChange={(e) => setSettings({ ...settings, learn_from_channel: e.target.checked })}
+            />
+            <span>
+              Belajar dari video terbaik channel
+              <small>
+                Judul dan hook dari tiga video yang paling banyak ditonton ditambahkan ke prompt
+                narasi dan caption. Berlaku setelah ada minimal tiga video dengan angka.
+              </small>
+            </span>
+          </label>
+
+          <label className="upload-check">
+            <input
+              type="checkbox"
+              checked={settings.claude_reads_skills}
+              onChange={(e) => setSettings({ ...settings, claude_reads_skills: e.target.checked })}
+            />
+            <span>
+              Claude membaca skill saat membuat animasi
+              <small>
+                Hasil animasi lebih baik, tetapi lebih lambat dan memakai lebih banyak token. Jika
+                dimatikan, isi panduan gaya ditempel langsung ke prompt.
+              </small>
+            </span>
+          </label>
+
+          <h3 className="dialog-sub">YouTube</h3>
+          {yt?.connected ? (
+            <div className="yt-status">
+              <p>
+                Terhubung ke channel <strong>{yt.channel?.title ?? "Anda"}</strong>.
+              </p>
+              <button
+                type="button"
+                className="btn"
+                disabled={ytBusy !== null}
+                onClick={() => void ytRun("disconnect", () => api.disconnectYoutube())}
+              >
+                Putuskan
+              </button>
+            </div>
+          ) : (
+            <p className="muted">Belum terhubung. Isi kunci dari Google Cloud, lalu hubungkan.</p>
+          )}
+          <label className="field">
+            <span>Client ID Google</span>
+            <input
+              autoComplete="off"
+              value={ytId}
+              placeholder="xxxx.apps.googleusercontent.com"
+              onChange={(e) => setYtId(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>Client secret Google</span>
+            <input
+              type="password"
+              autoComplete="off"
+              value={ytSecret}
+              placeholder={yt?.has_client ? "Tersimpan. Isi untuk menggantinya." : "Tempel Client secret"}
+              onChange={(e) => setYtSecret(e.target.value)}
+            />
+            <small>
+              Dibuat sekali di Google Cloud Console (OAuth client bertipe Desktop app, YouTube Data API v3
+              aktif). Disimpan di Windows Credential Manager.
+            </small>
+          </label>
+          <div className="yt-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={ytBusy !== null || !ytId.trim()}
+              onClick={() =>
+                void ytRun("save", async () => {
+                  await api.saveYoutubeClient(ytId, ytSecret.trim() || null);
+                  setYtSecret("");
+                })
+              }
+            >
+              Simpan kunci Google
+            </button>
+            {!yt?.connected &&
+              (ytBusy === "connect" ? (
+                <>
+                  <span className="muted" role="status">
+                    Selesaikan login di browser…
+                  </span>
+                  <button type="button" className="btn" onClick={() => void api.cancelJob()}>
+                    Batal
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={ytBusy !== null || !yt?.has_client}
+                  title={yt?.has_client ? undefined : "Simpan kunci Google dulu"}
+                  onClick={() => void ytRun("connect", () => api.connectYoutube())}
+                >
+                  Hubungkan channel
+                </button>
+              ))}
+          </div>
+          {ytError && (
+            <p className="step-error" role="alert">
+              {ytError}
+            </p>
+          )}
+
+          <LemoSetup settings={settings} onChange={setSettings} />
 
           <h3 className="dialog-sub">Alat yang dibutuhkan</h3>
           <ul className="tools">

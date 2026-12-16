@@ -190,9 +190,13 @@ mod tests {
             name: name.to_string(),
             narration_rules: "aturan narasi".to_string(),
             visual_rules: "aturan visual".to_string(),
+            caption_rules: String::new(),
             language: "Indonesia".to_string(),
             aspect: Aspect::Landscape,
             voice_id: "voice-1".to_string(),
+            animation_style: "custom".to_string(),
+            video_engine: "remotion".to_string(),
+            lemo_style: String::new(),
         }
     }
 

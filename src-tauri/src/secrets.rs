@@ -3,6 +3,9 @@
 
 const SERVICE: &str = "sinibelajar";
 const FISH_USER: &str = "fish-audio";
+const YOUTUBE_ID_USER: &str = "youtube-client-id";
+const YOUTUBE_SECRET_USER: &str = "youtube-client-secret";
+const YOUTUBE_REFRESH_USER: &str = "youtube-refresh-token";
 
 fn entry(service: &str, user: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(service, user)
@@ -27,7 +30,6 @@ fn get(service: &str, user: &str) -> Result<Option<String>, String> {
     }
 }
 
-#[cfg(test)]
 fn delete(service: &str, user: &str) -> Result<(), String> {
     match entry(service, user)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -37,6 +39,30 @@ fn delete(service: &str, user: &str) -> Result<(), String> {
 
 pub fn set_fish_key(key: &str) -> Result<(), String> {
     set(SERVICE, FISH_USER, key)
+}
+
+/// The user's own Google OAuth client (from Google Cloud Console).
+pub fn set_youtube_client(id: &str, secret: &str) -> Result<(), String> {
+    set(SERVICE, YOUTUBE_ID_USER, id)?;
+    set(SERVICE, YOUTUBE_SECRET_USER, secret)
+}
+
+pub fn get_youtube_client() -> Result<Option<(String, String)>, String> {
+    let id = get(SERVICE, YOUTUBE_ID_USER)?;
+    let secret = get(SERVICE, YOUTUBE_SECRET_USER)?;
+    Ok(id.zip(secret))
+}
+
+pub fn set_youtube_refresh_token(token: &str) -> Result<(), String> {
+    set(SERVICE, YOUTUBE_REFRESH_USER, token)
+}
+
+pub fn get_youtube_refresh_token() -> Result<Option<String>, String> {
+    get(SERVICE, YOUTUBE_REFRESH_USER)
+}
+
+pub fn clear_youtube_refresh_token() -> Result<(), String> {
+    delete(SERVICE, YOUTUBE_REFRESH_USER)
 }
 
 pub fn get_fish_key() -> Result<Option<String>, String> {

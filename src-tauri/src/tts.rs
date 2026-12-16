@@ -152,9 +152,13 @@ mod tests {
                 name: "W".to_string(),
                 narration_rules: String::new(),
                 visual_rules: String::new(),
+                caption_rules: String::new(),
                 language: "Indonesia".to_string(),
                 aspect: Aspect::Landscape,
                 voice_id: "v1".to_string(),
+                animation_style: "custom".to_string(),
+                video_engine: "remotion".to_string(),
+                lemo_style: String::new(),
             })
             .unwrap();
         let p = store.create_project(&ws.id, "P").unwrap();

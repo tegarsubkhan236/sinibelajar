@@ -1,15 +1,20 @@
 //! Tauri commands: thin wrappers over the store and the step runners.
 
+use crate::caption::{self, CaptionFile};
 use crate::jobs::{JobCtx, Jobs};
 use crate::model::{AudioTrack, Project, Scene, Step, Workspace};
 use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
 use crate::settings::{self, Settings};
 use crate::store::Store;
-use crate::{combine, pipeline, scenes, secrets, tts};
+use crate::upload::{self, UploadOptions, Uploaded};
+use crate::youtube::{self, Channel, Client, Endpoints};
+use crate::{combine, fish, pipeline, scenes, secrets, tts};
+use crate::{learn, stats};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
     pub store: Store,
@@ -28,12 +33,28 @@ pub struct ProjectView {
     pub video_version: Option<u64>,
     /// Same, for `final.mp4`.
     pub final_version: Option<u64>,
+    pub thumbnail_version: Option<u64>,
+    /// Uploading again would update the video on YouTube instead of adding a new one.
+    pub upload_updates: bool,
+    pub caption: Option<CaptionFile>,
+    /// The user's choices for the next upload (private unless they chose otherwise).
+    pub upload_options: UploadOptions,
+    /// The last video uploaded to YouTube, if any.
+    pub youtube_video: Option<Uploaded>,
+    /// `remotion` or `lemo`: which engine the video step uses for this workspace.
+    pub video_engine: String,
+    /// The last Lemo run of this project (also a failed one), if any.
+    pub lemo_run: Option<crate::lemo_run::RunRecord>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct SettingsView {
     pub tts_model: String,
     pub claude_model: String,
+    pub learn_from_channel: bool,
+    pub claude_reads_skills: bool,
+    pub lemo_budget_usd: f64,
+    pub lemo_consent: bool,
     pub has_fish_key: bool,
 }
 
@@ -75,6 +96,13 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
         dir: dir.to_string_lossy().to_string(),
         video_version: file_version(&dir.join("video.mp4")),
         final_version: file_version(&dir.join(combine::FINAL_FILE)),
+        thumbnail_version: file_version(&crate::thumbnail::path(&dir)),
+        upload_updates: upload::update_target(&dir).is_some(),
+        caption: Store::read_json::<CaptionFile>(&dir.join(caption::FILE)).ok(),
+        upload_options: upload::load_options_or_default(&dir),
+        youtube_video: upload::load_result(&dir),
+        video_engine: store.load_workspace(ws)?.video_engine,
+        lemo_run: crate::lemo_run::read_record(&dir),
     })
 }
 
@@ -118,8 +146,42 @@ pub fn finish_step(
 fn is_implemented(step: Step) -> bool {
     matches!(
         step,
-        Step::Narration | Step::Audio | Step::Video | Step::Combine
+        Step::Narration | Step::Audio | Step::Video | Step::Combine | Step::Caption | Step::Upload
     )
+}
+
+/// Voices from the public Fish Audio library, for the workspace voice picker.
+#[tauri::command]
+pub async fn list_voices(
+    query: String,
+    language: String,
+    page: u32,
+) -> Result<fish::VoicePage, String> {
+    tauri::async_runtime::spawn_blocking(move || fish::list_voices(&query, &language, page))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Saves the choices for the next upload.
+#[tauri::command]
+pub fn save_upload_options(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+    options: UploadOptions,
+) -> Result<UploadOptions, String> {
+    upload::save_options(&state.store, &workspace, &project, options)
+}
+
+/// Saves the user's edits to the caption options.
+#[tauri::command]
+pub fn save_caption(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+    caption: CaptionFile,
+) -> Result<CaptionFile, String> {
+    caption::save(&state.store, &workspace, &project, caption)
 }
 
 #[tauri::command]
@@ -166,13 +228,76 @@ pub fn delete_project(
     state.store.delete_project(&workspace, &project)
 }
 
+/// Title written on the thumbnail: the chosen caption title, else the project name.
+fn thumbnail_title(store: &Store, ws: &str, id: &str) -> String {
+    let from_caption = store
+        .project_dir(ws, id)
+        .ok()
+        .and_then(|d| Store::read_json::<CaptionFile>(&d.join(caption::FILE)).ok())
+        .and_then(|c| c.options.get(c.chosen).map(|o| o.title.clone()))
+        .filter(|t| !t.trim().is_empty());
+    from_caption
+        .or_else(|| store.load_project(ws, id).ok().map(|p| p.name))
+        .unwrap_or_default()
+}
+
+/// Best effort: redraws the thumbnail when the video or the title changed.
+fn refresh_thumbnail(state: &AppState, ws: &str, id: &str) {
+    if let Ok(dir) = state.store.project_dir(ws, id) {
+        let title = thumbnail_title(&state.store, ws, id);
+        let _ = crate::thumbnail::ensure(&dir, &title, &state.renderer_dir);
+    }
+}
+
 #[tauri::command]
 pub fn get_project(
     state: State<'_, AppState>,
     workspace: String,
     project: String,
 ) -> Result<ProjectView, String> {
+    // Videos made before thumbnails existed get theirs the first time they are opened.
+    if let Ok(dir) = state.store.project_dir(&workspace, &project)
+        && !crate::thumbnail::path(&dir).is_file()
+    {
+        let _ = crate::thumbnail::make(&dir);
+    }
     project_view(&state.store, &workspace, &project)
+}
+
+/// The video step: the Lemo engine for Lemo workspaces, the Remotion scenes for the rest.
+fn run_video_step(
+    state: &AppState,
+    ws: &str,
+    id: &str,
+    ctx: &JobCtx,
+    model: Option<&str>,
+    settings: &Settings,
+) -> Result<(), String> {
+    let workspace = state.store.load_workspace(ws)?;
+    if !workspace.uses_lemo() {
+        return scenes::run(
+            &state.store,
+            ws,
+            id,
+            ctx,
+            &state.renderer_dir,
+            model,
+            settings.claude_reads_skills,
+            &state.settings_path.with_file_name("skillpack"),
+        );
+    }
+    let home = crate::lemo::home(&state.settings_path);
+    crate::lemo::check_ready(settings, &workspace, &crate::lemo::status(&home))?;
+    crate::lemo::run_video(
+        &state.store,
+        ws,
+        id,
+        ctx,
+        settings,
+        model,
+        &home,
+        crate::lemo_run::run,
+    )
 }
 
 /// Starts a step in the background. Progress and the outcome arrive as the
@@ -218,8 +343,19 @@ pub fn run_step(
 
         let settings = settings::load(&state.settings_path);
         let model = Some(settings.claude_model.as_str()).filter(|m| !m.is_empty());
+        if matches!(step, Step::Upload) {
+            // The title may have been edited since the last draw.
+            refresh_thumbnail(&state, &workspace, &project);
+        }
         let result = match step {
-            Step::Narration => narration::run(&state.store, &workspace, &project, &ctx, model),
+            Step::Narration => narration::run(
+                &state.store,
+                &workspace,
+                &project,
+                &ctx,
+                model,
+                &learned_section(&state, &settings, false),
+            ),
             Step::Audio => tts::run(
                 &state.store,
                 &workspace,
@@ -227,17 +363,23 @@ pub fn run_step(
                 &ctx,
                 &settings.tts_model,
             ),
-            Step::Video => scenes::run(
+            Step::Video => run_video_step(&state, &workspace, &project, &ctx, model, &settings),
+            Step::Combine => combine::run(&state.store, &workspace, &project, &ctx),
+            Step::Caption => caption::run(
                 &state.store,
                 &workspace,
                 &project,
                 &ctx,
-                &state.renderer_dir,
                 model,
+                &learned_section(&state, &settings, true),
             ),
-            Step::Combine => combine::run(&state.store, &workspace, &project, &ctx),
+            Step::Upload => upload::run(&state.store, &workspace, &project, &ctx),
         };
 
+        // The picture follows the video and the title. Failing to draw it never fails a step.
+        if result.is_ok() && matches!(step, Step::Video | Step::Combine | Step::Caption) {
+            refresh_thumbnail(&state, &workspace, &project);
+        }
         let outcome = finish_step(&state.store, &workspace, &project, step, result);
         state.jobs.finish();
         let error = match outcome {
@@ -268,6 +410,10 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsView {
     SettingsView {
         tts_model: s.tts_model,
         claude_model: s.claude_model,
+        learn_from_channel: s.learn_from_channel,
+        claude_reads_skills: s.claude_reads_skills,
+        lemo_budget_usd: s.lemo_budget_usd,
+        lemo_consent: s.lemo_consent,
         has_fish_key: secrets::get_fish_key()
             .map(|k| k.is_some())
             .unwrap_or(false),
@@ -275,16 +421,25 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsView {
 }
 
 /// A blank or missing `fish_key` leaves the stored key unchanged.
+#[allow(clippy::too_many_arguments)] // one named invoke argument per setting
 #[tauri::command]
 pub fn save_settings(
     state: State<'_, AppState>,
     tts_model: String,
     claude_model: String,
+    learn_from_channel: bool,
+    claude_reads_skills: bool,
+    lemo_budget_usd: f64,
+    lemo_consent: bool,
     fish_key: Option<String>,
 ) -> Result<(), String> {
     let new = Settings {
         tts_model,
         claude_model,
+        learn_from_channel,
+        claude_reads_skills,
+        lemo_budget_usd,
+        lemo_consent,
     }
     .normalized();
     settings::save(&state.settings_path, &new)?;
@@ -292,6 +447,195 @@ pub fn save_settings(
         Some(key) if !key.trim().is_empty() => secrets::set_fish_key(&key),
         _ => Ok(()),
     }
+}
+
+#[derive(Debug, Serialize)]
+pub struct StyleInfo {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+}
+
+/// Can this computer run Lemo mode? Runs several short probes, so it stays off the main thread.
+#[tauri::command(async)]
+pub fn get_lemo_status(state: State<'_, AppState>) -> crate::lemo::LemoStatus {
+    crate::lemo::status(&crate::lemo::home(&state.settings_path))
+}
+
+#[tauri::command(async)]
+pub fn list_lemo_styles(state: State<'_, AppState>) -> Result<Vec<crate::lemo::LemoStyle>, String> {
+    crate::lemo::list_styles(&crate::lemo::home(&state.settings_path))
+}
+
+#[derive(Clone, Serialize)]
+struct LemoInstallProgress {
+    value: f32,
+    message: String,
+}
+
+#[derive(Clone, Serialize)]
+struct LemoInstallFinished {
+    error: Option<String>,
+}
+
+/// Downloads and sets up the pinned Lemo library. Takes the single job slot, so Cancel stops
+/// it; progress arrives as `lemo-install-progress` and the end as `lemo-install-finished`.
+#[tauri::command]
+pub fn install_lemo(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let cancel = state.jobs.start()?;
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let state = handle.state::<AppState>();
+        let progress_handle = handle.clone();
+        let ctx = JobCtx {
+            cancel,
+            progress: Box::new(move |value, message| {
+                let _ = progress_handle.emit(
+                    "lemo-install-progress",
+                    LemoInstallProgress {
+                        value,
+                        message: message.to_string(),
+                    },
+                );
+            }),
+        };
+        let result = crate::lemo::install(&crate::lemo::home(&state.settings_path), &ctx);
+        state.jobs.finish();
+        let _ = handle.emit(
+            "lemo-install-finished",
+            LemoInstallFinished {
+                error: result.err(),
+            },
+        );
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_styles() -> Vec<StyleInfo> {
+    crate::styles::all()
+        .iter()
+        .map(|s| StyleInfo {
+            id: s.id.to_string(),
+            name: s.name.to_string(),
+            summary: s.summary.to_string(),
+        })
+        .collect()
+}
+
+#[derive(Debug, Serialize)]
+pub struct YoutubeStatus {
+    pub has_client: bool,
+    /// The Client ID is not a secret; it is shown so the user can check it.
+    pub client_id: String,
+    pub connected: bool,
+    pub channel: Option<Channel>,
+}
+
+fn youtube_channel_path(state: &AppState) -> PathBuf {
+    state.settings_path.with_file_name("youtube.json")
+}
+
+fn youtube_status(path: &std::path::Path) -> Result<YoutubeStatus, String> {
+    let client = secrets::get_youtube_client()?;
+    let connected = secrets::get_youtube_refresh_token()?.is_some();
+    Ok(YoutubeStatus {
+        has_client: client.is_some(),
+        client_id: client.map(|(id, _)| id).unwrap_or_default(),
+        connected,
+        channel: if connected {
+            youtube::load_channel(path)
+        } else {
+            None
+        },
+    })
+}
+
+#[tauri::command]
+pub fn get_youtube_status(state: State<'_, AppState>) -> Result<YoutubeStatus, String> {
+    youtube_status(&youtube_channel_path(&state))
+}
+
+/// A blank `client_secret` keeps the stored one. A different Client ID drops the old login,
+/// because a refresh token only works with the client that made it.
+#[tauri::command]
+pub fn save_youtube_client(
+    state: State<'_, AppState>,
+    client_id: String,
+    client_secret: Option<String>,
+) -> Result<YoutubeStatus, String> {
+    let id = client_id.trim();
+    if id.is_empty() {
+        return Err("Client ID tidak boleh kosong".to_string());
+    }
+    let old = secrets::get_youtube_client()?;
+    let secret = match client_secret
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(s) => s.to_string(),
+        None => old
+            .as_ref()
+            .map(|(_, s)| s.clone())
+            .ok_or("Isi Client secret juga")?,
+    };
+    if old.as_ref().is_some_and(|(old_id, _)| old_id != id) {
+        secrets::clear_youtube_refresh_token()?;
+        youtube::forget_channel(&youtube_channel_path(&state));
+    }
+    secrets::set_youtube_client(id, &secret)?;
+    youtube_status(&youtube_channel_path(&state))
+}
+
+/// Opens the Google login in the browser and waits for it. Uses the single job slot, so the
+/// Cancel button (`cancel_job`) stops the wait.
+#[tauri::command]
+pub async fn connect_youtube(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Channel, String> {
+    let cancel = state.jobs.start()?;
+    let path = youtube_channel_path(&state);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let (id, secret) = secrets::get_youtube_client()?
+            .ok_or("Isi Client ID dan Client secret dulu".to_string())?;
+        let linked = youtube::connect(
+            &Endpoints::default(),
+            &Client { id, secret },
+            &cancel,
+            youtube::LOGIN_TIMEOUT,
+            |url| {
+                app.opener()
+                    .open_url(url, None::<&str>)
+                    .map_err(|e| format!("Gagal membuka browser: {e}"))
+            },
+        )?;
+        secrets::set_youtube_refresh_token(&linked.refresh_token)?;
+        youtube::save_channel(&path, &linked.channel)?;
+        Ok(linked.channel)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    state.jobs.finish();
+    result
+}
+
+/// Forgets the login here and asks Google to revoke it (best effort).
+#[tauri::command]
+pub async fn disconnect_youtube(state: State<'_, AppState>) -> Result<YoutubeStatus, String> {
+    let path = youtube_channel_path(&state);
+    let token = secrets::get_youtube_refresh_token()?;
+    secrets::clear_youtube_refresh_token()?;
+    youtube::forget_channel(&path);
+    if let Some(token) = token {
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            youtube::revoke(&Endpoints::default(), &token)
+        })
+        .await;
+    }
+    youtube_status(&path)
 }
 
 #[tauri::command]
@@ -313,9 +657,13 @@ mod tests {
                 name: "W".to_string(),
                 narration_rules: String::new(),
                 visual_rules: String::new(),
+                caption_rules: String::new(),
                 language: "Indonesia".to_string(),
                 aspect: Aspect::Landscape,
                 voice_id: String::new(),
+                animation_style: "custom".to_string(),
+                video_engine: "remotion".to_string(),
+                lemo_style: String::new(),
             })
             .unwrap();
         let p = store.create_project(&ws.id, "P").unwrap();
@@ -403,4 +751,95 @@ mod tests {
         let view = project_view(&store, &ws, &id).unwrap();
         assert!(view.video_version.is_some_and(|v| v > 0));
     }
+
+    #[test]
+    fn project_view_carries_engine_and_last_lemo_run() {
+        let (_d, store, ws, id) = setup();
+        let view = project_view(&store, &ws, &id).unwrap();
+        assert_eq!(view.video_engine, "remotion");
+        assert!(view.lemo_run.is_none());
+
+        let mut w = store.load_workspace(&ws).unwrap();
+        w.video_engine = "lemo".to_string();
+        store.save_workspace(w).unwrap();
+        let dir = store.project_dir(&ws, &id).unwrap();
+        let record = crate::lemo_run::RunRecord {
+            style: "whiteboard".to_string(),
+            commit: "abc".to_string(),
+            started_at: 1,
+            seconds: 790,
+            cost_usd: 2.26,
+            turns: 61,
+            ok: true,
+            error: None,
+            cost_known: true,
+        };
+        crate::lemo_run::write_record(&dir, &record).unwrap();
+        let view = project_view(&store, &ws, &id).unwrap();
+        assert_eq!(view.video_engine, "lemo");
+        assert_eq!(view.lemo_run, Some(record));
+    }
+}
+
+fn stats_cache_path(state: &AppState) -> PathBuf {
+    state.settings_path.with_file_name("youtube-stats.json")
+}
+
+/// Uploaded videos with the numbers from the last refresh. No network.
+#[tauri::command]
+pub fn list_channel_videos(state: State<'_, AppState>) -> Result<stats::Report, String> {
+    let cache = stats::load_cache(&stats_cache_path(&state));
+    stats::report(&state.store, &cache)
+}
+
+/// Asks YouTube for fresh numbers, keeps them for next time and returns the report.
+#[tauri::command]
+pub async fn refresh_channel_videos(app: AppHandle) -> Result<stats::Report, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        stats::refresh(&state.store, &stats_cache_path(&state))
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r)
+}
+
+/// Extra prompt lines built from the best videos of the channel, or "" when switched off or
+/// when there is not enough data yet. Never fails a step: a problem here only means no examples.
+fn learned_section(state: &AppState, settings: &Settings, caption: bool) -> String {
+    if !settings.learn_from_channel {
+        return String::new();
+    }
+    let cache = stats::load_cache(&stats_cache_path(state));
+    match learn::top_examples(&state.store, &cache) {
+        Ok((_, examples)) if caption => learn::caption_section(&examples),
+        Ok((_, examples)) => learn::narration_section(&examples),
+        Err(_) => String::new(),
+    }
+}
+
+/// What the channel has taught so far, for the Channel page.
+#[tauri::command]
+pub fn get_learning(state: State<'_, AppState>) -> Result<learn::Learning, String> {
+    let enabled = settings::load(&state.settings_path).learn_from_channel;
+    let cache = stats::load_cache(&stats_cache_path(&state));
+    let (measured, examples) = learn::top_examples(&state.store, &cache)?;
+    Ok(learn::Learning {
+        enabled,
+        measured,
+        needed: learn::MIN_MEASURED,
+        examples,
+    })
+}
+
+/// Copies the final video and the chosen caption into the project's export folder and returns
+/// the path of the video there.
+#[tauri::command]
+pub fn export_package(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+) -> Result<String, String> {
+    refresh_thumbnail(&state, &workspace, &project);
+    crate::export::run(&state.store, &workspace, &project).map(|p| p.to_string_lossy().into_owned())
 }

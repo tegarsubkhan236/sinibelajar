@@ -4,7 +4,7 @@
 
 **Goal:** A workspace picks one animation style from a list of 13 (each with a looping preview) and every scene of its videos is written by Claude after reading that style's guide, example and the Remotion skills; the voice list shows 5 voices per page.
 
-**Architecture:** Style knowledge lives as files in the repo (`renderer/styles/<id>.md|.tsx` plus the existing `.claude/skills`). The scene step calls Claude through a new runner whose only tool is `Read`, permitted only under those two folders, with the working directory set to the repo root. A Settings switch pastes the same files into the prompt instead (no tools). `Workspace.animation_style` stores the choice; the scene hash includes it. Previews are mp4 loops rendered once from the example scenes with the existing renderer and committed under `public/styles/`.
+**Architecture:** Style knowledge lives as files in the repo (`renderer/styles/<id>.md|.tsx` plus the existing `.claude/skills`). The scene step calls Claude through a new runner whose only tool is `Read`, permitted only under those two folders, with the working directory set to the repo root. *(Amended: Claude's cwd is a copied skill pack dir (`skillpack` next to `settings.json`, folders `./skills` and `./styles`, rules `Read(./skills/**)` and `Read(./styles/**)`) because files inside the cwd are readable regardless of the Read rule; never the repo root.)* A Settings switch pastes the same files into the prompt instead (no tools). `Workspace.animation_style` stores the choice; the scene hash includes it. Previews are mp4 loops rendered once from the example scenes with the existing renderer and committed under `public/styles/`.
 
 **Tech Stack:** Rust (Tauri 2, ureq, serde, sha2), React 19 + TypeScript + Vite, Remotion 4.0.550 in `renderer/`, Claude Code CLI 2.1.348, Node test runner.
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - UI text and prompts are Indonesian; Windows; npm; `cargo test`, `cargo clippy --all-targets` (0 warnings), `npx tsc --noEmit` and `npm run build` must pass after every task.
-- Claude `Read` is only ever granted as `--allowed-tools "Read(./.claude/skills/**)"` and `"Read(./renderer/styles/**)"`, with `--tools Read`, `--permission-prompts none`, `--safe-mode`, cwd = repo root. Never an unscoped `Read` (spike: it reads any file on disk).
+- Claude `Read` is only ever granted as `--allowed-tools "Read(./.claude/skills/**)"` and `"Read(./renderer/styles/**)"`, with `--tools Read`, `--permission-prompts none`, `--safe-mode`, cwd = repo root (amended: the skill pack dir, see the note above). Never an unscoped `Read` (spike: it reads any file on disk).
 - Scene code rules stay: imports only `react`/`remotion`, no `Img`/`Audio`/`Video`/`staticFile`, no network, no fonts or files (`renderer/validate.mjs`). Every style example must pass `validateScene`.
 - Example scene <= about 70 lines, guide <= about 25 lines.
 - Style ids in this order: `flat-design`, `cartoon`, `anime`, `realistic`, `stylized-3d`, `low-poly`, `isometric`, `whiteboard`, `paper-cutout`, `pixel-art`, `motion-infographic`, `notebook`, `doodle-line`; special id `custom`. Anime, Realistic and Stylized 3D summaries say "mendekati".

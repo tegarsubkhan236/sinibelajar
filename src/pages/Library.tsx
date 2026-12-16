@@ -31,6 +31,7 @@ export function Library({ go }: { go: Go }) {
         language: "Indonesia",
         aspect: "16:9",
         voice_id: "",
+        // Default style for new workspaces; must be an id in the catalogue (src-tauri/src/styles.rs).
         animation_style: "notebook",
       });
       setName("");

@@ -17,6 +17,8 @@ interface Props {
 export function VoicePicker({ selected, onPick }: Props) {
   const [query, setQuery] = useState("");
   const [language, setLanguage] = useState("id");
+  /** What the visible list was fetched with; the pager uses this, not the live input text. */
+  const [submitted, setSubmitted] = useState({ query: "", language: "id" });
   const [voices, setVoices] = useState<Voice[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
@@ -28,6 +30,7 @@ export function VoicePicker({ selected, onPick }: Props) {
   const latest = useRef(0);
 
   const load = useCallback(async (q: string, lang: string, next: number) => {
+    setSubmitted({ query: q, language: lang });
     listRef.current?.querySelectorAll("audio").forEach((a) => a.pause());
     const ticket = ++latest.current;
     setLoading(true);
@@ -135,7 +138,7 @@ export function VoicePicker({ selected, onPick }: Props) {
           type="button"
           className="btn"
           disabled={page === 1 || loading}
-          onClick={() => void load(query, language, page - 1)}
+          onClick={() => void load(submitted.query, submitted.language, page - 1)}
         >
           Sebelumnya
         </button>
@@ -144,7 +147,7 @@ export function VoicePicker({ selected, onPick }: Props) {
           type="button"
           className="btn"
           disabled={!hasMore || loading}
-          onClick={() => void load(query, language, page + 1)}
+          onClick={() => void load(submitted.query, submitted.language, page + 1)}
         >
           Berikutnya
         </button>

@@ -18,7 +18,7 @@ Mengubah langkah sebelumnya menandai langkah sesudahnya "usang" sampai dijalanka
 
 ## Gaya animasi
 
-Di pengaturan workspace Anda memilih satu dari 13 gaya animasi (Flat Design, Kartun, Anime, Realistis, 3D Bergaya, Low Poly, Isometrik, Papan Tulis, Potongan Kertas, Pixel Art, Infografik Gerak, Buku Catatan, Garis Doodle), masing-masing dengan pratinjau video berulang. Anime, Realistis, dan 3D Bergaya hanya mendekati gayanya, karena animasi dibuat dari kode tanpa gambar. Workspace lama tetap memakai aturannya sendiri ("custom") sampai Anda memilih gaya.
+Di pengaturan workspace Anda memilih satu dari 13 gaya animasi (Flat Design, Cartoon, Anime, Realistic (semi-realistis), Stylized 3D, Low Poly, Isometric, Whiteboard, Paper Cutout, Pixel Art, Motion Infographic, Kertas Buku Tulis, Doodle Garis), masing-masing dengan pratinjau video berulang. Anime, Realistis, dan 3D Bergaya hanya mendekati gayanya, karena animasi dibuat dari kode tanpa gambar. Workspace lama tetap memakai aturannya sendiri ("custom") sampai Anda memilih gaya.
 
 Untuk gaya yang dipilih, Claude membaca panduan gaya, contoh adegan, dan skill Remotion sebelum menulis tiap adegan. Pembacaan dibatasi hanya ke folder itu. Di **Pengaturan** ada sakelar "Claude membaca skill" (aktif secara bawaan); bila dimatikan, isi file yang sama ditempel ke prompt tanpa alat apa pun. Catatan biaya (diukur pada satu adegan kecil): mode membaca sekitar $0,068, 5 giliran, 7,5 detik; mode tempel sekitar $0,0066, 2 giliran, 3,9 detik. Jadi membaca sekitar 10 kali lebih mahal dan 2 kali lebih lama. Mengganti gaya membuat semua adegan dibuat ulang.
 

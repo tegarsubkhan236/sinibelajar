@@ -10,6 +10,15 @@ const ASPECTS: { value: Aspect; label: string }[] = [
   { value: "1:1", label: "1:1, persegi (720x720)" },
 ];
 
+/**
+ * The visual rules every workspace was created with before animation styles existed. Under a preset
+ * style this text ("flat, light background, no decoration") contradicts the style, so it is cleared
+ * when a preset is picked; anything the user edited stays.
+ */
+const OLD_DEFAULT_VISUAL_RULES =
+  "Gaya datar dan bersih, latar terang, warna solid, teks besar yang mudah dibaca, " +
+  "diagram sederhana tanpa banyak hiasan.";
+
 function doneCount(p: Project): number {
   return STEPS.filter((s) => p.steps[s].status === "done").length;
 }
@@ -22,6 +31,7 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState(false);
   const [pickedName, setPickedName] = useState<string | null>(null);
+  const [styleIds, setStyleIds] = useState<string[] | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -41,6 +51,12 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    api
+      .listStyles()
+      .then((list) => setStyleIds(list.map((s) => s.id)))
+      .catch(() => setStyleIds([]));
+  }, []);
 
   const dirty = saved !== null && draft !== null && JSON.stringify(saved) !== JSON.stringify(draft);
 
@@ -79,6 +95,14 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
     } catch (e) {
       setError(errorText(e));
     }
+  }
+
+  function pickStyle(id: string) {
+    setDraft((d) => {
+      if (!d) return d;
+      const clear = id !== "custom" && d.visual_rules.trim() === OLD_DEFAULT_VISUAL_RULES;
+      return { ...d, animation_style: id, visual_rules: clear ? "" : d.visual_rules };
+    });
   }
 
   function set<K extends keyof Workspace>(key: K, value: Workspace[K]) {
@@ -123,13 +147,15 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
             />
             <small>Gaya bahasa, panjang video, dan siapa penontonnya.</small>
           </label>
-          <StylePicker selected={draft.animation_style} onPick={(id) => set("animation_style", id)} />
+          <StylePicker selected={draft.animation_style} onPick={pickStyle} />
           <p className="muted style-note">
             Berlaku untuk video yang dibuat atau dibuat ulang setelah ini; video yang sudah ada tidak berubah.
           </p>
           <label className="field">
             <span>
-              {draft.animation_style === "custom" ? "Aturan visual" : "Catatan visual tambahan (opsional)"}
+              {styleIds !== null && styleIds.includes(draft.animation_style)
+                ? "Catatan visual tambahan (opsional)"
+                : "Aturan visual"}
             </span>
             <textarea
               rows={4}

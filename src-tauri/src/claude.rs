@@ -183,11 +183,16 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     for entry in fs::read_dir(from).map_err(err)? {
         let entry = entry.map_err(err)?;
         let target = to.join(entry.file_name());
-        // is_dir/is_file follow links; a link out of the folder is copied as its content.
+        // file_type() does not follow links; symlinks and junctions are skipped so the pack
+        // never contains content from outside the repo.
+        let kind = entry.file_type().map_err(err)?;
+        if kind.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
+        if kind.is_dir() {
             copy_dir(&path, &target)?;
-        } else {
+        } else if kind.is_file() {
             fs::copy(&path, &target).map_err(err)?;
         }
     }
@@ -216,6 +221,44 @@ pub fn ask_reading(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_dir_skips_links() {
+        let base = std::env::temp_dir().join(format!("sb-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let src = base.join("src");
+        let outside = base.join("outside");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        fs::write(outside.join("secret.txt"), "s").unwrap();
+        let link = src.join("link");
+        #[cfg(windows)]
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&outside, &link).is_ok();
+        if !made {
+            eprintln!("cannot create a directory link here; skipping");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
+        let dest = base.join("dest");
+        copy_dir(&src, &dest).unwrap();
+        assert!(dest.join("a.txt").exists());
+        assert!(!dest.join("link").exists(), "link must not be followed");
+        // remove the junction without touching its target
+        #[cfg(windows)]
+        let _ = fs::remove_dir(&link);
+        let _ = fs::remove_dir_all(&base);
+        assert!(outside.join("secret.txt").exists() || !base.exists());
+    }
+
 
     #[test]
     fn parse_reply_reads_structured_output() {

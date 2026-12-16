@@ -7,9 +7,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const CUSTOM: &str = "custom";
-// Not used by the backend yet: the workspace screen picks the default for new workspaces.
-#[allow(dead_code)]
-pub const DEFAULT_NEW: &str = "notebook";
 
 pub struct Style {
     pub id: &'static str,
@@ -167,7 +164,7 @@ mod tests {
             assert!(!files.example.trim().is_empty(), "{} example", style.id);
             assert_eq!(fingerprint(&root, style.id).len(), 64);
         }
-        assert!(find(DEFAULT_NEW).is_some());
+        assert!(find("notebook").is_some());
         let ids: Vec<&str> = all().iter().map(|s| s.id).collect();
         assert_eq!(
             ids,

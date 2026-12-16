@@ -22,7 +22,7 @@ const VIDEO_FILE: &str = "video.mp4";
 const SCENES_DIR: &str = "scenes";
 const STAGING_DIR: &str = "staging";
 const MANIFEST_FILE: &str = "manifest.json";
-const SCHEMA: &str =
+pub(crate) const SCHEMA: &str =
     r#"{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}"#;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(300);
 const RENDER_TIMEOUT: Duration = Duration::from_secs(1800);

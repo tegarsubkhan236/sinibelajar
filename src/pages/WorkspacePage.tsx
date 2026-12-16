@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText, STEPS, type Aspect, type Project, type Workspace } from "../api";
 import type { Go } from "../App";
+import { StylePicker } from "../components/StylePicker";
 import { VoicePicker } from "../components/VoicePicker";
 
 const ASPECTS: { value: Aspect; label: string }[] = [
@@ -122,8 +123,14 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
             />
             <small>Gaya bahasa, panjang video, dan siapa penontonnya.</small>
           </label>
+          <StylePicker selected={draft.animation_style} onPick={(id) => set("animation_style", id)} />
+          <p className="muted style-note">
+            Berlaku untuk video yang dibuat atau dibuat ulang setelah ini; video yang sudah ada tidak berubah.
+          </p>
           <label className="field">
-            <span>Aturan visual</span>
+            <span>
+              {draft.animation_style === "custom" ? "Aturan visual" : "Catatan visual tambahan (opsional)"}
+            </span>
             <textarea
               rows={4}
               value={draft.visual_rules}

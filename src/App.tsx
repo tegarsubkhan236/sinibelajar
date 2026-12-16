@@ -6,8 +6,11 @@ import {
   type JobProgress,
   type Step,
   type ToolStatus,
+  type Workspace,
 } from "./api";
 import { SettingsDialog } from "./components/SettingsDialog";
+import { Sidebar } from "./components/Sidebar";
+import { Topbar, type Crumb } from "./components/Topbar";
 import { ChannelPage } from "./pages/ChannelPage";
 import { Library } from "./pages/Library";
 import { ProjectPage } from "./pages/ProjectPage";
@@ -38,6 +41,8 @@ function App({ initialView }: { initialView?: View }) {
   const [tick, setTick] = useState(0);
   const [tools, setTools] = useState<ToolStatus[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [projectName, setProjectName] = useState<string | null>(null);
 
   useEffect(() => {
     const unlisten = [
@@ -56,6 +61,24 @@ function App({ initialView }: { initialView?: View }) {
     api.checkTools().then(setTools, () => undefined);
   }, [settingsOpen]);
 
+  // The sidebar lists workspaces; reload after any navigation or finished job (names may change).
+  const viewKey = JSON.stringify(view);
+  useEffect(() => {
+    api.listWorkspaces().then(setWorkspaces, () => undefined);
+  }, [viewKey, tick]);
+
+  const projectView = view.page === "project" ? view : null;
+  useEffect(() => {
+    if (!projectView) {
+      setProjectName(null);
+      return;
+    }
+    api.listProjects(projectView.ws).then(
+      (list) => setProjectName(list.find((p) => p.id === projectView.project)?.name ?? null),
+      () => setProjectName(null),
+    );
+  }, [projectView?.ws, projectView?.project, tick]);
+
   const startJob: StartJob = useCallback(async (ws, project, step, prompt) => {
     // Set first: a fast failure can emit job-finished before runStep returns.
     setJob({ workspace: ws, project, step, value: 0, message: "Memulai…" });
@@ -69,46 +92,49 @@ function App({ initialView }: { initialView?: View }) {
 
   const missing = tools.filter((t) => !t.ok && REQUIRED_NOW.includes(t.name));
 
+  const home: Crumb = { label: "Beranda", view: { page: "library" } };
+  const wsName = (id: string) => workspaces.find((w) => w.id === id)?.name ?? "Workspace";
+  const crumbs: Crumb[] =
+    view.page === "library"
+      ? [{ label: "Beranda" }]
+      : view.page === "channel"
+        ? [home, { label: "Channel" }]
+        : view.page === "workspace"
+          ? [home, { label: wsName(view.ws) }]
+          : [
+              home,
+              { label: wsName(view.ws), view: { page: "workspace", ws: view.ws } },
+              { label: projectName ?? "Project" },
+            ];
+
   return (
-    <div className="app">
-      <header className="topbar">
-        <button className="wordmark" onClick={() => setView({ page: "library" })}>
-          SiniBelajar
-        </button>
-        <div className="topbar-actions">
-          <button className="btn btn-quiet" onClick={() => setView({ page: "channel" })}>
-            Channel
-          </button>
-          <button className="btn btn-quiet" onClick={() => setSettingsOpen(true)}>
-            Pengaturan
-          </button>
-        </div>
-      </header>
-
-      {missing.length > 0 && (
-        <div className="banner" role="alert">
-          <strong>Ada alat yang belum siap.</strong>{" "}
-          {missing.map((t) => `${t.name}: ${t.hint}`).join(" ")}
-        </div>
-      )}
-
-      <main className="page">
-        {view.page === "library" && <Library go={setView} />}
-        {view.page === "channel" && <ChannelPage go={setView} />}
-        {view.page === "workspace" && <WorkspacePage key={view.ws} ws={view.ws} go={setView} />}
-        {view.page === "project" && (
-          <ProjectPage
-            key={view.project}
-            ws={view.ws}
-            id={view.project}
-            go={setView}
-            job={job}
-            tick={tick}
-            startJob={startJob}
-          />
-        )}
-      </main>
-
+    <div className="shell">
+      <Sidebar
+        view={view}
+        workspaces={workspaces}
+        toolsMissing={missing}
+        go={setView}
+        openSettings={() => setSettingsOpen(true)}
+      />
+      <div className="main">
+        <Topbar crumbs={crumbs} job={job} go={setView} />
+        <main className="page">
+          {view.page === "library" && <Library go={setView} />}
+          {view.page === "channel" && <ChannelPage go={setView} />}
+          {view.page === "workspace" && <WorkspacePage key={view.ws} ws={view.ws} go={setView} />}
+          {view.page === "project" && (
+            <ProjectPage
+              key={view.project}
+              ws={view.ws}
+              id={view.project}
+              go={setView}
+              job={job}
+              tick={tick}
+              startJob={startJob}
+            />
+          )}
+        </main>
+      </div>
       <SettingsDialog open={settingsOpen} tools={tools} onClose={() => setSettingsOpen(false)} />
     </div>
   );

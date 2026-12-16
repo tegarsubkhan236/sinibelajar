@@ -57,3 +57,12 @@ export function initialStep(p: Project, running: Step | null): Step {
   if (running !== null) return running;
   return ORDER.find((s) => p.steps[s].status !== "done") ?? "upload";
 }
+
+export const STEP_TITLES: Record<Step, string> = {
+  narration: "Narasi",
+  audio: "Suara",
+  video: "Video",
+  combine: "Gabung",
+  caption: "Caption",
+  upload: "Unggah",
+};

@@ -245,9 +245,12 @@ export function devRoute(): View | null {
     case "channel":
       return { page: "channel" };
     case "workspace":
-      return { page: "workspace", ws: "ws1" };
-    case "project":
-      return { page: "project", ws: "ws1", project: new URLSearchParams(location.search).get("p") ?? "p1" };
+      return { page: "workspace", ws: new URLSearchParams(location.search).get("ws") ?? "ws1" };
+    case "project": {
+      const p = new URLSearchParams(location.search).get("p") ?? "p1";
+      const owner = Object.keys(PROJECTS).find((id) => PROJECTS[id].some((x) => x.id === p));
+      return { page: "project", ws: owner ?? "ws1", project: p };
+    }
     default:
       return null;
   }

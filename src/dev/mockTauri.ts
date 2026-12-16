@@ -46,7 +46,26 @@ function proj(id: string, name: string, statuses: StepStatus[], errors: Partial<
 const D: StepStatus = "done";
 const S: StepStatus = "stale";
 
-const WORKSPACES = [ws("ws1", "IPA SMP"), ws("ws2", LONG_WS), ws("ws3", "Sejarah SMA")];
+const WORKSPACES = [
+  ws("ws1", "IPA SMP"),
+  ws("ws2", LONG_WS),
+  { ...ws("ws3", "Sejarah SMA"), video_engine: "lemo" as const, lemo_style: "chalkboard" },
+];
+
+const LEMO_STYLES = [
+  ["art-deco", "Art Deco", "Graphic & Type"],
+  ["ascii-crt", "ASCII CRT", "Graphic & Type"],
+  ["bauhaus-shapes", "Bauhaus Shapes", "Graphic & Type"],
+  ["blueprint", "Blueprint", "Diagram & Explainer"],
+  ["brick-toy", "Brick Toy", "3D & Miniature"],
+  ["briefing-board", "Briefing Board", "Diagram & Explainer"],
+  ["caption-news", "Caption News", "Edit & Documentary"],
+  ["cel-anime-80s", "80s Cel Anime", "Cartoons"],
+  ["chalkboard", "Chalkboard", "Diagram & Explainer"],
+  ["circuit-board", "Circuit Board", "Diagram & Explainer"],
+  ["city-symphony", "City Symphony", "Edit & Documentary"],
+  ["swiss-motion", "Swiss Motion Graphics", "Graphic & Type"],
+].map(([slug, name, category]) => ({ slug, name, category }));
 const PROJECTS: Record<string, Project[]> = {
   ws1: [proj("p1", "Siklus air", [D, D, S]), proj("p2", "Fotosintesis", [D, D, D, D, D, D])],
   ws2: [
@@ -199,7 +218,7 @@ export function installMock(scenario: Scenario): void {
       case "list_styles":
         return [{ id: "notebook", name: "Buku tulis", summary: "Garis buku dan coretan." }];
       case "list_lemo_styles":
-        return [];
+        return LEMO_STYLES;
       case "get_lemo_status":
         return { tools: [], library: "missing", deps: false, ready: false, home: "" };
       case "list_voices":

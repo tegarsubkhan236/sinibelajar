@@ -47,7 +47,6 @@ export interface LemoRun {
 export interface LemoStyle {
   slug: string;
   name: string;
-  name_zh: string;
   category: string;
 }
 

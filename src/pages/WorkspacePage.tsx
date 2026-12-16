@@ -9,7 +9,6 @@ import {
 } from "../api";
 import type { Go } from "../App";
 import { LemoPicker } from "../components/LemoPicker";
-import { LEMO_COST_NOTE } from "../components/LemoSetup";
 import { StylePicker } from "../components/StylePicker";
 import { PipelineDots, StatusPill } from "../components/ui";
 import { pipelineCells, projectStatus, stepsDone } from "../lib/pipeline";
@@ -202,7 +201,6 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
           </fieldset>
           {draft.video_engine === "lemo" ? (
             <>
-              <p className="notice">{LEMO_COST_NOTE}</p>
               {lemo && !lemo.ready && (
                 <p className="notice" role="status">
                   Lemo belum siap. Buka Pengaturan (di bagian atas) untuk memasangnya dan memberi izin.

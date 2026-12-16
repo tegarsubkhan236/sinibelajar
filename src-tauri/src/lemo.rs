@@ -267,7 +267,6 @@ pub fn status(home: &Path) -> LemoStatus {
 pub struct LemoStyle {
     pub slug: String,
     pub name: String,
-    pub name_zh: String,
     pub category: String,
 }
 
@@ -292,7 +291,6 @@ pub fn list_styles(home: &Path) -> Result<Vec<LemoStyle>, String> {
             Some(LemoStyle {
                 slug: json["slug"].as_str().unwrap_or(&folder).to_string(),
                 name: json["en"].as_str()?.to_string(),
-                name_zh: json["cn"].as_str().unwrap_or_default().to_string(),
                 category: json["category_en"].as_str().unwrap_or_default().to_string(),
             })
         })
@@ -769,7 +767,6 @@ mod tests {
         // Category first, then name; the image style and the broken ones are gone.
         assert_eq!(slugs, ["caption-news", "chalkboard", "whiteboard"]);
         assert_eq!(styles[0].category, "Edit & Documentary");
-        assert_eq!(styles[2].name_zh, "白板讲解");
     }
 
     #[test]

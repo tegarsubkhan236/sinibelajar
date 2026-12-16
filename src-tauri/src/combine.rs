@@ -15,8 +15,11 @@ use std::time::Duration;
 pub const FINAL_FILE: &str = "final.mp4";
 /// Sound effects of a Lemo film, kept apart from the voice and mixed in here.
 pub const SFX_FILE: &str = "sfx.wav";
-/// Effects sit under the voice.
-const SFX_GAIN: f64 = 0.5;
+/// The effects arrive already at an even loudness (see `lemo_conform::conform_sfx`). While the
+/// voice speaks they are pushed down by a sidechain compressor, so they never mask a word.
+const SFX_DUCK: &str = "sidechaincompress=threshold=0.05:ratio=3:attack=15:release=300";
+/// Keeps the final mix from clipping.
+const MIX_LIMIT: &str = "alimiter=limit=0.95:level=disabled";
 const FPS: f64 = 30.0;
 
 /// ffmpeg arguments that mux `video` with `audio` (file, frames of its scene).
@@ -63,7 +66,7 @@ pub fn ffmpeg_args_sfx(
         args.push(sfx.to_string_lossy().to_string());
         let n = audio.len() + 1;
         graph.push_str(&format!(
-            ";[{n}:a]volume={SFX_GAIN}[fx];[aout][fx]amix=inputs=2:duration=first:normalize=0[amixed]"
+            ";[aout]asplit=2[vo][vsc];[{n}:a][vsc]{SFX_DUCK}[fx];[vo][fx]amix=inputs=2:duration=first:normalize=0,{MIX_LIMIT}[amixed]"
         ));
         audio_map = "[amixed]";
     }
@@ -427,7 +430,8 @@ mod tests {
         )
         .join(" ");
         assert!(with.contains("-i sfx.wav"), "{with}");
-        assert!(with.contains("volume=0.5"), "{with}");
+        assert!(with.contains("sidechaincompress"), "{with}");
+        assert!(with.contains("alimiter"), "{with}");
         assert!(
             with.contains("amix=inputs=2:duration=first:normalize=0"),
             "{with}"
@@ -534,7 +538,9 @@ mod tests {
             .success();
         assert!(ok);
         run(&store, &ws.id, &p.id, &ctx).unwrap();
-        assert!(max_volume_db(&dir.join(FINAL_FILE)) > -30.0);
+        let peak = max_volume_db(&dir.join(FINAL_FILE));
+        assert!(peak > -30.0, "peak {peak}");
+        assert!(peak <= -0.3, "the mix must not clip: {peak}");
         assert_eq!(streams(&dir.join(FINAL_FILE)), vec!["audio", "video"]);
     }
 

@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
+import type { Tone } from "../lib/pipeline";
+import { StatusPill } from "./ui";
 
 export type StepStatus = "empty" | "done" | "stale";
 
 interface Props {
-  index: number;
   title: string;
   hint: string;
   status: StepStatus;
@@ -32,18 +33,23 @@ function statusLabel(p: Props): string {
   return "Siap dijalankan";
 }
 
+function statusTone(p: Props): Tone {
+  if (p.running) return "run";
+  if (!p.unlocked) return "idle";
+  if (p.status === "done") return "ok";
+  if (p.status === "stale") return "warn";
+  return "idle";
+}
+
 export function StepCard(p: Props) {
   const cls = p.running ? "running" : !p.unlocked ? "locked" : p.status;
   const canPress = p.unlocked && p.available && !p.busy && !p.runDisabledReason;
   return (
-    <section className={`step step-${cls}`} aria-labelledby={`step-${p.index}`}>
-      <div className="step-mark" aria-hidden="true">
-        {p.status === "done" && !p.running ? "✓" : p.index}
-      </div>
+    <section className={`card panel step-${cls}`} aria-labelledby="step-title">
       <div className="step-body">
         <header className="step-head">
-          <h3 id={`step-${p.index}`}>{p.title}</h3>
-          <span className="step-status">{statusLabel(p)}</span>
+          <h3 id="step-title">{p.title}</h3>
+          <StatusPill tone={statusTone(p)}>{statusLabel(p)}</StatusPill>
         </header>
         <p className="step-hint">{p.hint}</p>
         {p.children}

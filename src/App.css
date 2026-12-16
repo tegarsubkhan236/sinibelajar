@@ -522,51 +522,12 @@ textarea {
 
 /* The sheet: the one memorable element. Margin line, steps written beside it. */
 
-.sheet {
-  position: relative;
-  margin-top: 24px;
-  padding-left: 64px;
-}
 
-.sheet::before {
-  content: "";
-  position: absolute;
-  left: 40px;
-  top: -8px;
-  bottom: -8px;
-  width: 2px;
-  background: var(--margin);
-  opacity: 0.8;
-}
 
-.step {
-  position: relative;
-  padding: 20px 0 22px;
-  border-top: 1px solid var(--rule);
-}
 
-.step:last-child {
-  border-bottom: 1px solid var(--rule);
-}
 
-.step-mark {
-  position: absolute;
-  left: -64px;
-  top: 18px;
-  width: 36px;
-  text-align: center;
-  font: 600 20px/1.2 var(--font-display);
-  color: var(--ink-soft);
-  background: var(--paper);
-}
 
-.step-done .step-mark {
-  color: var(--done);
-}
 
-.step-running .step-mark {
-  color: var(--ink);
-}
 
 .step-locked > .step-body > .step-head h3,
 .step-locked > .step-body > .step-hint {
@@ -623,7 +584,7 @@ textarea {
 .progress progress {
   width: 260px;
   height: 6px;
-  accent-color: var(--ink);
+  accent-color: var(--accent);
 }
 
 .scenes {
@@ -1396,4 +1357,147 @@ button.link {
 
 .dots .dot-stale {
   background: var(--warn);
+}
+
+/* Project page: stepper, panel, preview */
+
+.chain-note {
+  margin: -6px 0 14px;
+  font-size: 12px;
+  max-width: 80ch;
+}
+
+.stepper {
+  display: flex;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.stepper-item {
+  flex: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.stepper-item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 13px;
+  left: calc(50% + 18px);
+  right: calc(-50% + 18px);
+  height: 2px;
+  background: var(--line);
+}
+
+.stepper-item.cell-done:not(:last-child)::after {
+  background: var(--ok);
+}
+
+.stepper-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.stepper-item.cell-done .stepper-dot {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #fff;
+}
+
+.stepper-item.cell-run .stepper-dot {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.stepper-item.cell-stale .stepper-dot {
+  background: var(--warn-bg);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.stepper-item.selected {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.stepper-item.selected .stepper-dot {
+  box-shadow: 0 0 0 4px var(--accent-bg);
+  border-color: var(--accent);
+}
+
+.stepper-item.selected.cell-done .stepper-dot {
+  border-color: var(--ok);
+  box-shadow: 0 0 0 4px var(--ok-bg);
+}
+
+.project-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(280px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.project-main {
+  min-width: 0;
+}
+
+.panel {
+  padding: 16px 18px;
+}
+
+.panel .step-hint {
+  margin: 4px 0 14px;
+}
+
+.preview {
+  position: sticky;
+  top: 60px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.player-empty {
+  aspect-ratio: 16 / 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: 12px;
+  border-radius: var(--radius-ctl);
+  border: 1px solid var(--line);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 16px;
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+.facts dt {
+  color: var(--ink-soft);
+}
+
+.facts dd {
+  margin: 0;
 }

@@ -9,12 +9,15 @@ import {
   type JobProgress,
   type ProjectView,
   type Step,
+  type Workspace,
 } from "../api";
 import type { Go, StartJob } from "../App";
 import { CaptionEditor } from "../components/CaptionEditor";
 import { LemoConfirm } from "../components/LemoConfirm";
 import { StepCard } from "../components/StepCard";
+import { Stepper } from "../components/Stepper";
 import { UploadPanel } from "../components/UploadPanel";
+import { initialStep, pipelineCells } from "../lib/pipeline";
 
 const COPY: Record<Step, { title: string; hint: string; run: string; rerun: string }> = {
   narration: {
@@ -68,9 +71,10 @@ interface Props {
   startJob: StartJob;
 }
 
-export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
+export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
   const [view, setView] = useState<ProjectView | null>(null);
-  const [wsName, setWsName] = useState("Workspace");
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [sel, setSel] = useState<Step | null>(null);
   const [prompt, setPrompt] = useState("");
   const [error, setError] = useState<string | null>(null);
   const promptLoadedFor = useRef<string | null>(null);
@@ -102,7 +106,7 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
     api.listWorkspaces().then(
       (all) => {
         const found = all.find((w) => w.id === ws);
-        setWsName(found?.name ?? "Workspace");
+        setWorkspace(found ?? null);
         setLemoStyle(found?.lemo_style ?? "");
       },
       () => undefined,
@@ -111,6 +115,12 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
 
   const busy = job !== null;
   const isLemo = view?.video_engine === "lemo";
+  const runningStep: Step | null = job && job.project === id ? job.step : null;
+
+  // Follow the step that is running (also when "Jalankan semua" moves to the next one).
+  useEffect(() => {
+    if (runningStep) setSel(runningStep);
+  }, [runningStep]);
 
   useEffect(() => {
     if (!isLemo) return;
@@ -210,6 +220,10 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
   }
 
   const { project, scenes } = view;
+  const current: Step = sel ?? initialStep(project, runningStep);
+  const previewFile = view.final_version !== null ? "final" : view.video_version !== null ? "video" : null;
+  const previewVersion = previewFile === "final" ? view.final_version : view.video_version;
+  const audioSecs = view.audio.reduce((n, t) => n + t.duration_secs, 0);
   const poster =
     view.thumbnail_version !== null
       ? `${convertFileSrc(`${view.dir}/thumbnail.jpg`)}?v=${view.thumbnail_version}`
@@ -217,15 +231,19 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
 
   return (
     <>
-      <nav className="crumbs" aria-label="Lokasi">
-        <button className="crumb" onClick={() => go({ page: "library" })}>
-          Semua workspace
-        </button>
-        <button className="crumb" onClick={() => go({ page: "workspace", ws })}>
-          {wsName}
-        </button>
-      </nav>
-      <h1>{project.name}</h1>
+      <div className="page-head">
+        <h1>{project.name}</h1>
+        {autoSteps(view).some((s) => project.steps[s].status !== "done") &&
+          (chain ? (
+            <button type="button" className="btn" onClick={stopChain}>
+              Hentikan antrean
+            </button>
+          ) : (
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={startChain}>
+              Jalankan semua
+            </button>
+          ))}
+      </div>
 
       <LemoConfirm
         open={confirmLemo}
@@ -245,27 +263,24 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
       )}
 
       {autoSteps(view).some((s) => project.steps[s].status !== "done") && (
-        <div className="chain">
-          {chain ? (
-            <button type="button" className="btn" onClick={stopChain}>
-              Hentikan antrean
-            </button>
-          ) : (
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={startChain}>
-              Jalankan semua
-            </button>
-          )}
-          <small className="muted">
-            Narasi sampai caption berurutan tanpa menunggu. Berhenti bila ada langkah gagal. Unggah
-            tetap Anda tekan sendiri.
-            {isLemo &&
-              " Video Lemo dijalankan sendiri (mahal dan lama); antrean berhenti sebelum video yang belum dibuat atau sudah usang."}
-          </small>
-        </div>
+        <p className="muted chain-note">
+          "Jalankan semua": narasi sampai caption berurutan tanpa menunggu. Berhenti bila ada langkah
+          gagal. Unggah tetap Anda tekan sendiri.
+          {isLemo &&
+            " Video Lemo dijalankan sendiri (mahal dan lama); antrean berhenti sebelum video yang belum dibuat atau sudah usang."}
+        </p>
       )}
 
-      <div className="sheet">
+      <Stepper
+        cells={pipelineCells(project, runningStep)}
+        selected={current}
+        onSelect={setSel}
+      />
+
+      <div className="project-grid">
+        <div className="project-main">
         {STEPS.map((step, i) => {
+          if (step !== current) return null;
           const state = project.steps[step];
           // Mirrors pipeline::can_run: combine may use a video that is out of date.
           const unlocked =
@@ -278,7 +293,6 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
           return (
             <StepCard
               key={step}
-              index={i + 1}
               title={copy.title}
               hint={copy.hint}
               status={state.status}
@@ -345,29 +359,6 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                   tidak pas dengan suaranya. Buat ulang video kalau ingin pas.
                 </p>
               )}
-              {step === "combine" && view.final_version !== null && (
-                <>
-                  <video
-                    key={view.final_version}
-                    className="player"
-                    poster={poster}
-                    controls
-                    preload="metadata"
-                    src={`${convertFileSrc(`${view.dir}/final.mp4`)}?v=${view.final_version}`}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-quiet"
-                    onClick={() =>
-                      void revealItemInDir(`${view.dir}\\final.mp4`).catch((e) =>
-                        setError(errorText(e)),
-                      )
-                    }
-                  >
-                    Buka folder
-                  </button>
-                </>
-              )}
               {step === "video" && isLemo && view.lemo_run && !view.lemo_run.ok && (
                 <p className="step-error" role="alert">
                   Percobaan Lemo terakhir gagal setelah {Math.max(1, Math.round(view.lemo_run.seconds / 60))} mnt
@@ -376,26 +367,6 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                     : ", biaya tidak diketahui (cek konsol Anthropic)"}
                   {view.lemo_run.error ? ": " + view.lemo_run.error : "."}
                 </p>
-              )}
-              {step === "video" && view.video_version !== null && (
-                <>
-                  <video
-                    key={view.video_version}
-                    className="player"
-                    poster={poster}
-                    controls
-                    preload="metadata"
-                    src={`${convertFileSrc(`${view.dir}/video.mp4`)}?v=${view.video_version}`}
-                  />
-                  {project.fallback_scenes.length > 0 && (
-                    <p className="notice">
-                      Adegan{" "}
-                      {project.fallback_scenes.map((n) => n + 1).join(", ")} memakai
-                      tampilan cadangan karena animasinya gagal dibuat tiga kali.
-                      Jalankan ulang untuk mencoba lagi.
-                    </p>
-                  )}
-                </>
               )}
               {step === "narration" && (
                 <>
@@ -425,6 +396,54 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
             </StepCard>
           );
         })}
+        </div>
+
+        <aside className="card panel preview" aria-label="Pratinjau">
+          <h3>Pratinjau</h3>
+          {previewFile ? (
+            <video
+              key={`${previewFile}-${previewVersion}`}
+              className="player"
+              poster={poster}
+              controls
+              preload="metadata"
+              src={`${convertFileSrc(`${view.dir}/${previewFile}.mp4`)}?v=${previewVersion}`}
+            />
+          ) : (
+            <div className="player player-empty">Video akan tampil di sini</div>
+          )}
+          {previewFile === "final" && (
+            <button
+              type="button"
+              className="btn btn-quiet"
+              onClick={() =>
+                void revealItemInDir(`${view.dir}\\final.mp4`).catch((e) => setError(errorText(e)))
+              }
+            >
+              Buka folder
+            </button>
+          )}
+          {project.fallback_scenes.length > 0 && (
+            <p className="notice">
+              Adegan {project.fallback_scenes.map((n) => n + 1).join(", ")} memakai tampilan cadangan
+              karena animasinya gagal dibuat tiga kali. Jalankan ulang untuk mencoba lagi.
+            </p>
+          )}
+          <dl className="facts">
+            <dt>Mesin</dt>
+            <dd>{isLemo ? "Lemo (sinematik)" : "Remotion (cepat)"}</dd>
+            <dt>Bentuk</dt>
+            <dd>{workspace?.aspect ?? "–"}</dd>
+            <dt>Suara</dt>
+            <dd>
+              {view.audio.length > 0
+                ? `${view.audio.length} file, ${Math.floor(audioSecs / 60)}:${String(Math.round(audioSecs % 60)).padStart(2, "0")}`
+                : "Belum ada"}
+            </dd>
+            <dt>Adegan</dt>
+            <dd>{scenes.length > 0 ? scenes.length : "Belum ada"}</dd>
+          </dl>
+        </aside>
       </div>
     </>
   );

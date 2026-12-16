@@ -225,6 +225,7 @@ mod tests {
                         privacy: upload::Privacy::Private,
                         publish_at: None,
                         uploaded_at: *uploaded_at,
+                        thumbnail_note: None,
                     },
                 )
                 .unwrap();

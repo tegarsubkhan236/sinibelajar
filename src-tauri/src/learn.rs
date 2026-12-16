@@ -158,6 +158,7 @@ mod tests {
                     privacy: Privacy::Public,
                     publish_at: None,
                     uploaded_at: 1,
+                    thumbnail_note: None,
                 },
             )
             .unwrap();

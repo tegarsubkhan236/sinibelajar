@@ -47,6 +47,7 @@ export interface ProjectView {
   dir: string;
   video_version: number | null;
   final_version: number | null;
+  thumbnail_version: number | null;
   caption: CaptionFile | null;
   upload_options: UploadOptions;
   youtube_video: Uploaded | null;
@@ -110,6 +111,8 @@ export interface Uploaded {
   privacy: Privacy;
   publish_at: string | null;
   uploaded_at: string;
+  /** Why YouTube has no custom thumbnail for it, if it could not be set. */
+  thumbnail_note: string | null;
 }
 
 export interface Settings {

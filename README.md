@@ -48,6 +48,10 @@ Setelah minimal tiga video punya angka (tekan **Segarkan** di halaman Channel), 
 - **Ekspor paket posting** (di kartu Unggah) menyalin video dan `caption.txt` ke folder `export` di project, lalu membukanya. Cocok untuk diposting manual atau ke aplikasi lain.
 - Jadwal tayang ada di pilihan **Jadwalkan** pada langkah Unggah.
 
+## Thumbnail
+
+Setelah video atau gabungan selesai, aplikasi memilih satu gambar dari video sebagai thumbnail (`thumbnail.jpg`). Gambar ini tampil sebagai sampul pemutar, ikut di paket ekspor, dan dipasang ke YouTube saat mengunggah. YouTube hanya menerima thumbnail kustom dari channel yang sudah diverifikasi (nomor telepon); kalau ditolak, video tetap terunggah dan alasannya ditampilkan.
+
 ## Menjalankan
 
 ```sh

@@ -89,6 +89,8 @@ Learning loop (`learn.rs`): once at least 3 uploaded videos have numbers in `you
 
 Queue and export: "Jalankan semua" in `ProjectPage.tsx` chains narration → caption from the frontend (after each reload it starts the first step that is not Done and stops at a recorded error, so a failure or cancel ends it; upload is never chained). `export.rs` copies `final.mp4` (named after the chosen title) and a `caption.txt` into `<project>/export/` (rebuilt each time) for posting by hand. Scheduling is the upload step's `publishAt`.
 
+Thumbnail (`thumbnail.rs`): after a successful video or combine step `thumbnail.jpg` is cut from `final.mp4` (else `video.mp4`) with ffmpeg's `thumbnail` filter over seconds 1-11, so a fade-in from an empty background is skipped; max 1280 px wide. It is the `poster` of the players, is copied into the export package and is sent to YouTube with `thumbnails.set` after an upload (best effort: a refusal, usually an unverified channel, is kept as `thumbnail_note` in `youtube-video.json`).
+
 Projects live under `%APPDATA%\com.tegarsubkhan236.sinibelajar\library\<workspace>\<project>\` as plain files (`store.rs`). The Fish Audio key is only in the Windows Credential Manager (`secrets.rs`, set from the Settings dialog). The renderer folder is located at compile time (`CARGO_MANIFEST_DIR/../renderer`), so a built app still reads it from the repo.
 
 Tests inject the AI, Fish Audio and the renderer as closures (`run_with`), so `cargo test` needs no network; the `#[ignore]` tests (`live_*`) use real Claude and are run by hand with `cargo test live -- --ignored`.

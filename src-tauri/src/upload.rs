@@ -6,7 +6,7 @@ use crate::caption::{self, CaptionFile, CaptionOption, MAX_DESCRIPTION, MAX_TITL
 use crate::jobs::JobCtx;
 use crate::store::Store;
 use crate::youtube::{self, Client, Endpoints};
-use crate::{combine, secrets};
+use crate::{combine, secrets, thumbnail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -82,6 +82,9 @@ pub struct Uploaded {
     pub publish_at: Option<String>,
     /// Unix seconds.
     pub uploaded_at: u64,
+    /// Why the video has no custom thumbnail on YouTube, when it could not be set.
+    #[serde(default)]
+    pub thumbnail_note: Option<String>,
 }
 
 // ---- times ----
@@ -397,6 +400,54 @@ pub fn upload_file(
     }
 }
 
+// ---- thumbnail ----
+
+/// Gives the video its picture. Best effort: the video is already online, so a failure is
+/// kept as a note on the result instead of failing the step.
+pub fn set_thumbnail(
+    ep: &Endpoints,
+    token: &str,
+    video_id: &str,
+    jpeg: &[u8],
+) -> Result<(), String> {
+    let mut response = agent()
+        .post(&ep.thumbnails)
+        .query("videoId", video_id)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "image/jpeg")
+        .send(jpeg)
+        .map_err(|e| format!("Tidak bisa terhubung ke YouTube: {e}"))?;
+    let status = response.status().as_u16();
+    if status == 200 {
+        return Ok(());
+    }
+    let body: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+    if status == 403 {
+        return Err(
+            "YouTube menolak thumbnail kustom. Verifikasi channel (nomor telepon) di YouTube Studio, lalu pasang thumbnail dari folder ekspor."
+                .to_string(),
+        );
+    }
+    Err(explain_api(status, &body))
+}
+
+fn send_thumbnail(ep: &Endpoints, token: &str, dir: &Path, video_id: &str) -> Result<(), String> {
+    // Made again from the final video; an older picture is kept if ffmpeg fails now.
+    let made = thumbnail::make(dir);
+    let file = thumbnail::path(dir);
+    if !file.is_file() {
+        return Err(match made {
+            Err(e) => format!("Thumbnail tidak dibuat: {e}"),
+            Ok(_) => "Thumbnail tidak dibuat.".to_string(),
+        });
+    }
+    let bytes = std::fs::read(&file).map_err(|e| format!("Thumbnail tidak terbaca: {e}"))?;
+    if bytes.len() as u64 > thumbnail::MAX_BYTES {
+        return Err("Thumbnail lebih dari 2 MB.".to_string());
+    }
+    set_thumbnail(ep, token, video_id, &bytes)
+}
+
 // ---- the step ----
 
 fn load_options(dir: &Path) -> UploadOptions {
@@ -455,7 +506,9 @@ pub fn run_with(
         .as_str()
         .ok_or("YouTube tidak mengembalikan ID video.")?
         .to_string();
+    let thumbnail_note = send_thumbnail(ep, token, &dir, &video_id).err();
     let uploaded = Uploaded {
+        thumbnail_note,
         url: format!("https://www.youtube.com/watch?v={video_id}"),
         video_id,
         title: option.title.trim().to_string(),
@@ -775,6 +828,7 @@ mod tests {
             channels: String::new(),
             revoke: String::new(),
             upload: format!("{base}/upload"),
+            thumbnails: format!("{base}/thumbnails"),
             videos: format!("{base}/videos"),
         }
     }
@@ -1036,5 +1090,39 @@ mod tests {
             load_options_or_default(&store.project_dir(&ws, &id).unwrap()),
             ok
         );
+    }
+
+    #[test]
+    fn thumbnail_is_sent_as_a_jpeg_for_the_video_with_the_token() {
+        let seen: Arc<Mutex<Vec<(String, String, usize)>>> = Arc::default();
+        let log = seen.clone();
+        let base = serve(Arc::new(move |_m, path, head, body| {
+            log.lock().unwrap().push((path.to_string(), head.to_string(), body.len()));
+            Reply::new(200, "{}".to_string())
+        }));
+        let ep = Endpoints {
+            thumbnails: format!("{base}/thumbnails"),
+            ..Endpoints::default()
+        };
+        set_thumbnail(&ep, "TOK", "vid42", &[0xFF, 0xD8, 1, 2, 3]).unwrap();
+        let got = seen.lock().unwrap().clone();
+        assert_eq!(got.len(), 1);
+        assert!(got[0].0.contains("videoId=vid42"), "{}", got[0].0);
+        assert!(got[0].1.contains("Bearer TOK"));
+        assert!(got[0].1.to_lowercase().contains("image/jpeg"));
+        assert_eq!(got[0].2, 5);
+    }
+
+    #[test]
+    fn a_refused_thumbnail_explains_channel_verification() {
+        let base = serve(Arc::new(|_m, _p, _h, _b| {
+            Reply::new(403, r#"{"error":{"message":"forbidden"}}"#.to_string())
+        }));
+        let ep = Endpoints {
+            thumbnails: format!("{base}/thumbnails"),
+            ..Endpoints::default()
+        };
+        let err = set_thumbnail(&ep, "T", "v", &[1]).unwrap_err();
+        assert!(err.contains("Verifikasi channel"), "{err}");
     }
 }

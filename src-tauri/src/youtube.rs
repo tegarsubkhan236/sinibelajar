@@ -33,6 +33,8 @@ pub struct Endpoints {
     pub revoke: String,
     /// Start of a resumable video upload.
     pub upload: String,
+    /// `thumbnails.set`, to give an uploaded video its picture.
+    pub thumbnails: String,
 }
 
 impl Default for Endpoints {
@@ -44,6 +46,7 @@ impl Default for Endpoints {
             videos: "https://www.googleapis.com/youtube/v3/videos".to_string(),
             revoke: "https://oauth2.googleapis.com/revoke".to_string(),
             upload: "https://www.googleapis.com/upload/youtube/v3/videos".to_string(),
+            thumbnails: "https://www.googleapis.com/upload/youtube/v3/thumbnails/set".to_string(),
         }
     }
 }
@@ -577,6 +580,7 @@ mod tests {
             channels: format!("{base}/channels"),
             revoke: format!("{base}/revoke"),
             upload: format!("{base}/upload"),
+            thumbnails: format!("{base}/thumbnails"),
             videos: format!("{base}/videos"),
         }
     }

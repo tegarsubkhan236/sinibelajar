@@ -77,6 +77,11 @@ pub fn run(store: &Store, ws: &str, id: &str) -> Result<PathBuf, String> {
     fs::create_dir_all(&out).map_err(|e| format!("Gagal membuat folder ekspor: {e}"))?;
     let target = out.join(format!("{}.mp4", file_stem(&option.title)));
     fs::copy(&video, &target).map_err(|e| format!("Gagal menyalin video: {e}"))?;
+    // Same name as the video, so the pair is easy to spot. Optional: it may not exist yet.
+    let _ = fs::copy(
+        crate::thumbnail::path(&dir),
+        out.join(format!("{}.jpg", file_stem(&option.title))),
+    );
     fs::write(out.join(CAPTION_FILE), caption_text(option))
         .map_err(|e| format!("Gagal menulis caption: {e}"))?;
     Ok(target)

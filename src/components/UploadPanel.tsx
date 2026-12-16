@@ -155,6 +155,11 @@ export function UploadPanel({ options, uploaded, onSave, onExport }: Props) {
         </button>
         <small className="muted">Video dan caption.txt di satu folder, untuk diposting manual atau ke aplikasi lain.</small>
       </div>
+      {uploaded?.thumbnail_note && (
+        <p className="notice" role="status">
+          Video terunggah, tetapi thumbnail belum terpasang: {uploaded.thumbnail_note}
+        </p>
+      )}
       <p className="hint">
         Memakai caption gaya yang sedang dipilih. Proyek API Google yang belum diaudit bisa dipaksa
         YouTube menjadi Pribadi. Mengunggah lagi membuat video baru, bukan mengganti yang lama.

@@ -33,6 +33,7 @@ pub struct ProjectView {
     pub video_version: Option<u64>,
     /// Same, for `final.mp4`.
     pub final_version: Option<u64>,
+    pub thumbnail_version: Option<u64>,
     pub caption: Option<CaptionFile>,
     /// The user's choices for the next upload (private unless they chose otherwise).
     pub upload_options: UploadOptions,
@@ -86,6 +87,7 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
         dir: dir.to_string_lossy().to_string(),
         video_version: file_version(&dir.join("video.mp4")),
         final_version: file_version(&dir.join(combine::FINAL_FILE)),
+        thumbnail_version: file_version(&crate::thumbnail::path(&dir)),
         caption: Store::read_json::<CaptionFile>(&dir.join(caption::FILE)).ok(),
         upload_options: upload::load_options_or_default(&dir),
         youtube_video: upload::load_result(&dir),
@@ -220,6 +222,12 @@ pub fn get_project(
     workspace: String,
     project: String,
 ) -> Result<ProjectView, String> {
+    // Videos made before thumbnails existed get theirs the first time they are opened.
+    if let Ok(dir) = state.store.project_dir(&workspace, &project)
+        && !crate::thumbnail::path(&dir).is_file()
+    {
+        let _ = crate::thumbnail::make(&dir);
+    }
     project_view(&state.store, &workspace, &project)
 }
 
@@ -302,6 +310,13 @@ pub fn run_step(
             Step::Upload => upload::run(&state.store, &workspace, &project, &ctx),
         };
 
+        // The picture follows the video. Failing to make it never fails the step.
+        if let (true, Ok(dir)) = (
+            result.is_ok() && matches!(step, Step::Video | Step::Combine),
+            state.store.project_dir(&workspace, &project),
+        ) {
+            let _ = crate::thumbnail::make(&dir);
+        }
         let outcome = finish_step(&state.store, &workspace, &project, step, result);
         state.jobs.finish();
         let error = match outcome {

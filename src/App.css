@@ -858,3 +858,18 @@ textarea {
   gap: 12px;
   margin-bottom: 16px;
 }
+
+/* Radios and checkboxes keep their own size; the global input rule stretches fields. */
+input[type="radio"],
+input[type="checkbox"] {
+  flex: none;
+  width: auto;
+  margin: 3px 0 0;
+  padding: 0;
+}
+
+.upload-mode > span,
+.upload-check > span {
+  flex: 1;
+  min-width: 0;
+}

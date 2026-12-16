@@ -18,6 +18,7 @@ mod stats;
 mod store;
 #[cfg(test)]
 mod testserver;
+mod thumbnail;
 mod tts;
 mod upload;
 mod youtube;

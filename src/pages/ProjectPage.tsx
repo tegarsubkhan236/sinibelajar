@@ -175,6 +175,10 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
   }
 
   const { project, scenes } = view;
+  const poster =
+    view.thumbnail_version !== null
+      ? `${convertFileSrc(`${view.dir}/thumbnail.jpg`)}?v=${view.thumbnail_version}`
+      : undefined;
 
   return (
     <>
@@ -291,6 +295,7 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                   <video
                     key={view.final_version}
                     className="player"
+                    poster={poster}
                     controls
                     preload="metadata"
                     src={`${convertFileSrc(`${view.dir}/final.mp4`)}?v=${view.final_version}`}
@@ -313,6 +318,7 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                   <video
                     key={view.video_version}
                     className="player"
+                    poster={poster}
                     controls
                     preload="metadata"
                     src={`${convertFileSrc(`${view.dir}/video.mp4`)}?v=${view.video_version}`}

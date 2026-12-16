@@ -428,6 +428,7 @@ fn publish(
     fs::rename(stage.join(VIDEO_FILE), &video).map_err(|e| io("Gagal memindahkan video", e))
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 /// Same as [`run`], with the AI, the scene check and the render injected for tests.
 /// No Lottie assets are offered.

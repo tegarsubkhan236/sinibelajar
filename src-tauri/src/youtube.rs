@@ -141,6 +141,7 @@ enum Callback {
     Ignore,
 }
 
+#[cfg(test)]
 fn classify(request_line: &str, state: &str) -> Callback {
     classify_for(request_line, state, "Google")
 }

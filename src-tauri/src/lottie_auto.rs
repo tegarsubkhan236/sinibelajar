@@ -72,6 +72,7 @@ impl<'a> Auto<'a> {
     }
 
     /// How many animations this video added to the library from LottieFiles.
+    #[cfg(test)]
     pub fn added(&self) -> usize {
         self.added
     }
@@ -149,18 +150,7 @@ impl<'a> Auto<'a> {
                     }
                     Err(_) => continue, // this file only: try the next hit
                 };
-                let meta = NewAsset {
-                    title: hit.name.clone(),
-                    description: String::new(),
-                    tags: vec![keyword.clone()],
-                    loops: true,
-                    source: "lottiefiles".to_string(),
-                    source_id: Some(hit.source_id.clone()),
-                    source_url: hit.page_url.clone(),
-                    author: hit.author.clone(),
-                    licence: Some(Licence::LottieSimple),
-                    licence_note: String::new(),
-                };
+                let meta = meta_for_hit(&hit, vec![keyword.clone()]);
                 // A file that fails the checks (expressions, a .lottie zip...) is skipped.
                 if let Ok((_, true)) = self.library.add(&bytes, meta) {
                     new_here += 1;
@@ -207,6 +197,23 @@ fn explain(problem: &str, library_empty: bool) -> String {
         format!("{base}, dan pustaka aset masih kosong, jadi adegan digambar dengan kode saja.")
     } else {
         format!("{base}, jadi hanya aset yang sudah ada di pustaka yang dipakai.")
+    }
+}
+
+/// How a LottieFiles result is kept in the library: its free animations come under the
+/// Lottie Simple License.
+pub fn meta_for_hit(hit: &Hit, tags: Vec<String>) -> NewAsset {
+    NewAsset {
+        title: hit.name.clone(),
+        description: String::new(),
+        tags,
+        loops: true,
+        source: "lottiefiles".to_string(),
+        source_id: Some(hit.source_id.clone()),
+        source_url: hit.page_url.clone(),
+        author: hit.author.clone(),
+        licence: Some(Licence::LottieSimple),
+        licence_note: String::new(),
     }
 }
 

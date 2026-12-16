@@ -226,9 +226,16 @@ pub fn run(
     id: &str,
     ctx: &JobCtx,
     claude_model: Option<&str>,
+    learned: &str,
 ) -> Result<(), String> {
     run_with(store, ws, id, ctx, |input| {
-        claude::ask(SYSTEM, input, SCHEMA, claude_model, &ctx.cancel)
+        claude::ask(
+            SYSTEM,
+            &format!("{input}{learned}"),
+            SCHEMA,
+            claude_model,
+            &ctx.cancel,
+        )
     })
 }
 
@@ -537,7 +544,7 @@ mod tests {
     #[ignore]
     fn live_caption_roundtrip() {
         let (_dir, store, ws, id) = setup(true);
-        run(&store, &ws, &id, &ctx(), None).unwrap();
+        run(&store, &ws, &id, &ctx(), None, "").unwrap();
         let file: CaptionFile =
             Store::read_json(&store.project_dir(&ws, &id).unwrap().join(FILE)).unwrap();
         for o in &file.options {

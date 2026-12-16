@@ -85,6 +85,8 @@ YouTube login (`youtube.rs`): OAuth for desktop apps with a loopback redirect (`
 
 Channel page (`stats.rs`, `ChannelPage.tsx`): lists the videos uploaded from this app (found via each project's `youtube-video.json`) with views, likes and comments from `videos.list` (50 ids per call, 1 quota unit). The last answer is cached in `youtube-stats.json` next to `settings.json`, so the page opens offline; the Segarkan button refreshes it. A video YouTube no longer returns is marked missing. The most-viewed video is highlighted when at least two have views.
 
+Learning loop (`learn.rs`): once at least 3 uploaded videos have numbers in `youtube-stats.json`, the 3 most-viewed (title plus the hook of the caption that was chosen) are appended to the `claude` input of the narration and caption steps as inspiration, not to copy. It is a plain text suffix added in `narration::run` / `caption::run`, so tests and `run_with` are untouched. The Settings switch `learn_from_channel` (default on) turns it off; the Channel page shows what is being used.
+
 Projects live under `%APPDATA%\com.tegarsubkhan236.sinibelajar\library\<workspace>\<project>\` as plain files (`store.rs`). The Fish Audio key is only in the Windows Credential Manager (`secrets.rs`, set from the Settings dialog). The renderer folder is located at compile time (`CARGO_MANIFEST_DIR/../renderer`), so a built app still reads it from the repo.
 
 Tests inject the AI, Fish Audio and the renderer as closures (`run_with`), so `cargo test` needs no network; the `#[ignore]` tests (`live_*`) use real Claude and are run by hand with `cargo test live -- --ignored`.

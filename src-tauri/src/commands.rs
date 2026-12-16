@@ -6,11 +6,11 @@ use crate::model::{AudioTrack, Project, Scene, Step, Workspace};
 use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
 use crate::settings::{self, Settings};
-use crate::stats;
 use crate::store::Store;
 use crate::upload::{self, UploadOptions, Uploaded};
 use crate::youtube::{self, Channel, Client, Endpoints};
 use crate::{combine, fish, pipeline, scenes, secrets, tts};
+use crate::{learn, stats};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -44,6 +44,7 @@ pub struct ProjectView {
 pub struct SettingsView {
     pub tts_model: String,
     pub claude_model: String,
+    pub learn_from_channel: bool,
     pub has_fish_key: bool,
 }
 
@@ -266,7 +267,14 @@ pub fn run_step(
         let settings = settings::load(&state.settings_path);
         let model = Some(settings.claude_model.as_str()).filter(|m| !m.is_empty());
         let result = match step {
-            Step::Narration => narration::run(&state.store, &workspace, &project, &ctx, model),
+            Step::Narration => narration::run(
+                &state.store,
+                &workspace,
+                &project,
+                &ctx,
+                model,
+                &learned_section(&state, &settings, false),
+            ),
             Step::Audio => tts::run(
                 &state.store,
                 &workspace,
@@ -283,7 +291,14 @@ pub fn run_step(
                 model,
             ),
             Step::Combine => combine::run(&state.store, &workspace, &project, &ctx),
-            Step::Caption => caption::run(&state.store, &workspace, &project, &ctx, model),
+            Step::Caption => caption::run(
+                &state.store,
+                &workspace,
+                &project,
+                &ctx,
+                model,
+                &learned_section(&state, &settings, true),
+            ),
             Step::Upload => upload::run(&state.store, &workspace, &project, &ctx),
         };
 
@@ -317,6 +332,7 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsView {
     SettingsView {
         tts_model: s.tts_model,
         claude_model: s.claude_model,
+        learn_from_channel: s.learn_from_channel,
         has_fish_key: secrets::get_fish_key()
             .map(|k| k.is_some())
             .unwrap_or(false),
@@ -329,11 +345,13 @@ pub fn save_settings(
     state: State<'_, AppState>,
     tts_model: String,
     claude_model: String,
+    learn_from_channel: bool,
     fish_key: Option<String>,
 ) -> Result<(), String> {
     let new = Settings {
         tts_model,
         claude_model,
+        learn_from_channel,
     }
     .normalized();
     settings::save(&state.settings_path, &new)?;
@@ -591,4 +609,32 @@ pub async fn refresh_channel_videos(app: AppHandle) -> Result<stats::Report, Str
     .await
     .map_err(|e| e.to_string())
     .and_then(|r| r)
+}
+
+/// Extra prompt lines built from the best videos of the channel, or "" when switched off or
+/// when there is not enough data yet. Never fails a step: a problem here only means no examples.
+fn learned_section(state: &AppState, settings: &Settings, caption: bool) -> String {
+    if !settings.learn_from_channel {
+        return String::new();
+    }
+    let cache = stats::load_cache(&stats_cache_path(state));
+    match learn::top_examples(&state.store, &cache) {
+        Ok((_, examples)) if caption => learn::caption_section(&examples),
+        Ok((_, examples)) => learn::narration_section(&examples),
+        Err(_) => String::new(),
+    }
+}
+
+/// What the channel has taught so far, for the Channel page.
+#[tauri::command]
+pub fn get_learning(state: State<'_, AppState>) -> Result<learn::Learning, String> {
+    let enabled = settings::load(&state.settings_path).learn_from_channel;
+    let cache = stats::load_cache(&stats_cache_path(&state));
+    let (measured, examples) = learn::top_examples(&state.store, &cache)?;
+    Ok(learn::Learning {
+        enabled,
+        measured,
+        needed: learn::MIN_MEASURED,
+        examples,
+    })
 }

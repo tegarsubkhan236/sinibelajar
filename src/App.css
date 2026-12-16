@@ -836,3 +836,17 @@ textarea {
   text-decoration: underline;
   cursor: pointer;
 }
+
+.learning {
+  margin-top: 16px;
+}
+
+.learning ol {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+.learning small {
+  display: block;
+  color: var(--ink-soft);
+}

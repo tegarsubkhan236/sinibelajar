@@ -16,6 +16,13 @@ pub struct Settings {
     /// Empty means "the Claude CLI's own default model".
     #[serde(default)]
     pub claude_model: String,
+    /// Add the best videos of the channel to the narration and caption prompts.
+    #[serde(default = "default_true")]
+    pub learn_from_channel: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -23,6 +30,7 @@ impl Default for Settings {
         Settings {
             tts_model: default_tts_model(),
             claude_model: String::new(),
+            learn_from_channel: true,
         }
     }
 }
@@ -37,6 +45,7 @@ impl Settings {
                 tts.to_string()
             },
             claude_model: self.claude_model.trim().to_string(),
+            learn_from_channel: self.learn_from_channel,
         }
     }
 }
@@ -77,6 +86,7 @@ mod tests {
         let s = Settings {
             tts_model: "s2.1-pro".to_string(),
             claude_model: "claude-sonnet-5-5".to_string(),
+            learn_from_channel: false,
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), s);
@@ -85,6 +95,7 @@ mod tests {
         let loaded = load(&path);
         assert_eq!(loaded.tts_model, "s3-pro");
         assert_eq!(loaded.claude_model, "x");
+        assert!(loaded.learn_from_channel, "on unless switched off");
     }
 
     #[test]
@@ -92,6 +103,7 @@ mod tests {
         let s = Settings {
             tts_model: "  ".to_string(),
             claude_model: " opus ".to_string(),
+            learn_from_channel: true,
         }
         .normalized();
         assert_eq!(s.tts_model, "s3-pro");

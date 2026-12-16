@@ -1,6 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useState } from "react";
-import { api, errorText, type ChannelReport, type ChannelRow } from "../api";
+import { api, errorText, type ChannelReport, type ChannelRow, type Learning } from "../api";
 import type { Go } from "../App";
 
 const PRIVACY: Record<string, string> = {
@@ -28,11 +28,13 @@ function bestId(rows: ChannelRow[]): string | null {
 
 export function ChannelPage({ go }: { go: Go }) {
   const [report, setReport] = useState<ChannelReport | null>(null);
+  const [learning, setLearning] = useState<Learning | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api.listChannelVideos().then(setReport, (e) => setError(errorText(e)));
+    api.getLearning().then(setLearning, () => undefined);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -40,6 +42,7 @@ export function ChannelPage({ go }: { go: Go }) {
     setError(null);
     try {
       setReport(await api.refreshChannelVideos());
+      setLearning(await api.getLearning());
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -76,6 +79,31 @@ export function ChannelPage({ go }: { go: Go }) {
         <p className="step-error" role="alert">
           {error}
         </p>
+      )}
+
+      {learning && (
+        <section className="notice learning" aria-label="Pelajaran dari channel">
+          {!learning.enabled ? (
+            <p>Belajar dari channel dimatikan di Pengaturan.</p>
+          ) : learning.examples.length === 0 ? (
+            <p>
+              Belum dipakai: {learning.measured} dari {learning.needed} video yang dibutuhkan sudah
+              punya angka. Unggah dan segarkan sampai cukup.
+            </p>
+          ) : (
+            <>
+              <p>Dipakai sebagai contoh saat membuat narasi dan caption berikutnya:</p>
+              <ol>
+                {learning.examples.map((e) => (
+                  <li key={e.title}>
+                    <strong>{e.title}</strong> ({count(e.views)} tayangan)
+                    {e.hook && <small>Hook: {e.hook}</small>}
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+        </section>
       )}
 
       {report && report.rows.length === 0 && (

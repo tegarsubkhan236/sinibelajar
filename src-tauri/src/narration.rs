@@ -81,9 +81,16 @@ pub fn run(
     id: &str,
     ctx: &JobCtx,
     claude_model: Option<&str>,
+    learned: &str,
 ) -> Result<(), String> {
     run_with(store, ws, id, ctx, |input| {
-        claude::ask(SYSTEM, input, SCHEMA, claude_model, &ctx.cancel)
+        claude::ask(
+            SYSTEM,
+            &format!("{input}{learned}"),
+            SCHEMA,
+            claude_model,
+            &ctx.cancel,
+        )
     })
 }
 
@@ -141,7 +148,7 @@ mod tests {
     #[ignore = "memanggil Claude sungguhan"]
     fn live_narration_roundtrip() {
         let (_dir, store, ws, id) = setup("Jelaskan apa itu fotosintesis dalam dua adegan pendek.");
-        run(&store, &ws, &id, &ctx(), None).unwrap();
+        run(&store, &ws, &id, &ctx(), None, "").unwrap();
         let path = store.project_dir(&ws, &id).unwrap().join(FILE);
         let saved: NarrationFile = Store::read_json(&path).unwrap();
         println!("{} adegan: {:?}", saved.scenes.len(), saved.scenes);

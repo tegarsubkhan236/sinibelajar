@@ -72,6 +72,7 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
       await api.saveSettings(
         settings.tts_model,
         settings.claude_model,
+        settings.learn_from_channel,
         fishKey.trim() || null,
       );
       onClose();
@@ -127,6 +128,21 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
               placeholder="Kosongkan untuk model bawaan Claude Code"
               onChange={(e) => setSettings({ ...settings, claude_model: e.target.value })}
             />
+          </label>
+
+          <label className="upload-check">
+            <input
+              type="checkbox"
+              checked={settings.learn_from_channel}
+              onChange={(e) => setSettings({ ...settings, learn_from_channel: e.target.checked })}
+            />
+            <span>
+              Belajar dari video terbaik channel
+              <small>
+                Judul dan hook dari tiga video yang paling banyak ditonton ditambahkan ke prompt
+                narasi dan caption. Berlaku setelah ada minimal tiga video dengan angka.
+              </small>
+            </span>
           </label>
 
           <h3 className="dialog-sub">YouTube</h3>

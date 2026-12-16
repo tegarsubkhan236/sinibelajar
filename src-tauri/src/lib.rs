@@ -4,6 +4,7 @@ mod combine;
 mod commands;
 mod fish;
 mod jobs;
+mod learn;
 mod model;
 mod narration;
 mod pipeline;
@@ -57,6 +58,7 @@ pub fn run() {
             commands::save_caption,
             commands::save_upload_options,
             commands::list_channel_videos,
+            commands::get_learning,
             commands::refresh_channel_videos,
             commands::get_youtube_status,
             commands::save_youtube_client,

@@ -38,6 +38,10 @@ Selama aplikasi Google berstatus Testing, login berlaku sekitar 7 hari lalu perl
 
 Tombol **Channel** di bagian atas menampilkan video yang diunggah dari aplikasi ini beserta tayangan, suka, dan komentarnya. Tekan **Segarkan** untuk mengambil angka terbaru dari YouTube; angka terakhir tetap tersimpan untuk dilihat tanpa internet. Video dengan tayangan terbanyak diberi warna.
 
+## Belajar dari video terbaik
+
+Setelah minimal tiga video punya angka (tekan **Segarkan** di halaman Channel), judul dan hook dari tiga video yang paling banyak ditonton ditambahkan ke prompt narasi dan caption sebagai contoh gaya. Halaman Channel menampilkan contoh yang sedang dipakai. Matikan di **Pengaturan** bila tidak diinginkan. Dengan hanya beberapa video, angka tayangan masih banyak dipengaruhi kebetulan, jadi anggap ini petunjuk, bukan aturan.
+
 ## Menjalankan
 
 ```sh

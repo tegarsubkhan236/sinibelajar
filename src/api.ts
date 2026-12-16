@@ -75,6 +75,20 @@ export interface ChannelRow {
   missing: boolean;
 }
 
+export interface LearningExample {
+  title: string;
+  hook: string;
+  views: number;
+  likes: number | null;
+}
+
+export interface Learning {
+  enabled: boolean;
+  measured: number;
+  needed: number;
+  examples: LearningExample[];
+}
+
 export interface ChannelReport {
   fetched_at: number | null;
   rows: ChannelRow[];
@@ -101,6 +115,7 @@ export interface Uploaded {
 export interface Settings {
   tts_model: string;
   claude_model: string;
+  learn_from_channel: boolean;
   has_fish_key: boolean;
 }
 
@@ -178,6 +193,7 @@ export const api = {
     invoke<YoutubeStatus>("save_youtube_client", { clientId, clientSecret }),
   connectYoutube: () => invoke<YoutubeChannel>("connect_youtube"),
   disconnectYoutube: () => invoke<YoutubeStatus>("disconnect_youtube"),
+  getLearning: () => invoke<Learning>("get_learning"),
   listChannelVideos: () => invoke<ChannelReport>("list_channel_videos"),
   refreshChannelVideos: () => invoke<ChannelReport>("refresh_channel_videos"),
   saveUploadOptions: (workspace: string, project: string, options: UploadOptions) =>
@@ -209,11 +225,13 @@ export const api = {
   saveSettings: (
     tts_model: string,
     claude_model: string,
+    learn_from_channel: boolean,
     fish_key: string | null,
   ) =>
     invoke<void>("save_settings", {
       ttsModel: tts_model,
       claudeModel: claude_model,
+      learnFromChannel: learn_from_channel,
       fishKey: fish_key,
     }),
   checkTools: () => invoke<ToolStatus[]>("check_tools"),

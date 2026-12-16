@@ -326,6 +326,8 @@ pub fn run_step(
                 &ctx,
                 &state.renderer_dir,
                 model,
+                settings.claude_reads_skills,
+                &state.settings_path.with_file_name("skillpack"),
             ),
             Step::Combine => combine::run(&state.store, &workspace, &project, &ctx),
             Step::Caption => caption::run(

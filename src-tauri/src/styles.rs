@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const CUSTOM: &str = "custom";
-// Used by the scene step from Task 4 on.
+// Not used by the backend yet: the workspace screen picks the default for new workspaces.
 #[allow(dead_code)]
 pub const DEFAULT_NEW: &str = "notebook";
 
@@ -37,8 +37,6 @@ pub fn find(id: &str) -> Option<&'static Style> {
 }
 
 /// The repository root: the parent of the renderer folder.
-// Used by the scene step from Task 4 on.
-#[allow(dead_code)]
 pub fn repo_root(renderer_dir: &Path) -> PathBuf {
     renderer_dir
         .parent()
@@ -53,8 +51,6 @@ fn style_path(root: &Path, id: &str, ext: &str) -> PathBuf {
 }
 
 /// Guide and example of a catalogue style. `custom` and unknown ids have no files.
-// Used by the scene step from Task 4 on.
-#[allow(dead_code)]
 pub fn load_files(root: &Path, id: &str) -> Result<StyleFiles, String> {
     if find(id).is_none() {
         return Err(format!("Gaya animasi \"{id}\" tidak ada di daftar."));
@@ -75,8 +71,6 @@ pub fn load_files(root: &Path, id: &str) -> Result<StyleFiles, String> {
 }
 
 /// Hex SHA-256 of guide and example; empty when there are no files to read.
-// Used by the scene step from Task 4 on.
-#[allow(dead_code)]
 pub fn fingerprint(root: &Path, id: &str) -> String {
     match load_files(root, id) {
         Ok(files) => {

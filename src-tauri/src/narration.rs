@@ -4,6 +4,7 @@ use crate::claude;
 use crate::jobs::JobCtx;
 use crate::model::{Scene, Workspace};
 use crate::store::Store;
+use crate::styles;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -23,8 +24,12 @@ pub struct NarrationFile {
 
 /// The text sent to the AI. User text is copied verbatim.
 pub fn build_input(w: &Workspace, prompt: &str) -> String {
+    // Presets tell the writer which look the scene descriptions are for (no "foto" in a flat video).
+    let style = styles::find(&w.animation_style)
+        .map(|s| format!("\nGaya animasi: {} - {}", s.name, s.summary))
+        .unwrap_or_default();
     format!(
-        "Bahasa narasi: {}\n\nATURAN NARASI:\n{}\n\nATURAN VISUAL (untuk kolom \"visual\"):\n{}\n\nPERMINTAAN:\n{}\n",
+        "Bahasa narasi: {}\n\nATURAN NARASI:\n{}\n\nATURAN VISUAL (untuk kolom \"visual\"):\n{}{style}\n\nPERMINTAAN:\n{}\n",
         w.language, w.narration_rules, w.visual_rules, prompt
     )
 }
@@ -164,6 +169,20 @@ mod tests {
         assert!(input.contains("Jelaskan \"sel\"\ndan `atom`"));
         assert!(input.contains("Indonesia"));
         assert!(input.contains("gaya datar dan bersih"));
+    }
+
+    #[test]
+    fn narration_input_mentions_the_style_for_presets_only() {
+        let custom = build_input(&workspace("aturan"), "minta");
+        assert!(!custom.contains("Gaya animasi"));
+        let mut w = workspace("aturan");
+        w.animation_style = "notebook".to_string();
+        let input = build_input(&w, "minta");
+        let style = crate::styles::find("notebook").unwrap();
+        assert!(input.contains(&format!("Gaya animasi: {} - {}", style.name, style.summary)));
+        assert!(input.contains("gaya datar dan bersih"));
+        w.animation_style = "hilang".to_string();
+        assert_eq!(build_input(&w, "minta"), custom);
     }
 
     #[test]

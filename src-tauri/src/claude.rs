@@ -7,7 +7,7 @@
 use crate::process;
 use serde_json::Value;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -58,18 +58,15 @@ fn base_command(system: &str, schema: &str, model: Option<&str>) -> std::process
 }
 
 /// Folders of the skill pack (see `prepare_pack`) Claude may read when it is given `Read`.
-#[allow(dead_code)] // used from Task 4 on
 pub const SKILL_FOLDERS: [&str; 2] = ["./skills", "./styles"];
 
 /// Where Claude runs and which folders under it `Read` may open.
-#[allow(dead_code)]
 pub struct Reading {
     pub root: PathBuf,
     pub folders: Vec<String>,
 }
 
 /// Extra CLI args that give the model `Read` and nothing else, only inside `folders`.
-#[allow(dead_code)]
 pub fn read_args(r: &Reading) -> Result<Vec<String>, String> {
     let mut args: Vec<String> = [
         "--safe-mode",
@@ -99,7 +96,6 @@ pub fn read_args(r: &Reading) -> Result<Vec<String>, String> {
 }
 
 /// One label per `permission_denials` entry: its file path, else its tool name.
-#[allow(dead_code)]
 pub fn denied_paths(reply: &Value) -> Vec<String> {
     reply["permission_denials"]
         .as_array()
@@ -119,7 +115,6 @@ pub fn denied_paths(reply: &Value) -> Vec<String> {
 
 /// Any denial fails the attempt (fail closed): a prompt that tries to read something not
 /// allowed cannot pass silently, and a reply shape we do not understand is an error too.
-#[allow(dead_code)]
 pub fn check_denials(reply: &Value) -> Result<(), String> {
     match &reply["permission_denials"] {
         Value::Null => Ok(()),
@@ -134,8 +129,20 @@ pub fn check_denials(reply: &Value) -> Result<(), String> {
 
 /// Copies `.claude/skills` and `renderer/styles` of the repo into a fresh `dest`
 /// (`dest/skills`, `dest/styles`), so Claude can run with `dest` as its cwd and see nothing else.
-#[allow(dead_code)]
 pub fn prepare_pack(repo_root: &Path, dest: &Path) -> Result<PathBuf, String> {
+    // `dest` is deleted first, so it must be a dedicated folder that cannot hold the repo.
+    let unsafe_dest = || format!("Folder paket skill tidak aman dihapus: {}", dest.display());
+    let normal_parts = dest
+        .components()
+        .filter(|c| matches!(c, Component::Normal(_)))
+        .count();
+    if normal_parts < 2 {
+        return Err(unsafe_dest());
+    }
+    let (repo_real, dest_real) = (resolve(repo_root), resolve(dest));
+    if dest_real.starts_with(&repo_real) || repo_real.starts_with(&dest_real) {
+        return Err(unsafe_dest());
+    }
     let skills = repo_root.join(".claude").join("skills");
     if !skills.is_dir() {
         return Err(format!(
@@ -159,6 +166,17 @@ pub fn prepare_pack(repo_root: &Path, dest: &Path) -> Result<PathBuf, String> {
     Ok(dest.to_path_buf())
 }
 
+/// Absolute form of `path` for comparing folders; a part that does not exist yet is kept as written.
+fn resolve(path: &Path) -> PathBuf {
+    if let Ok(real) = fs::canonicalize(path) {
+        return real;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => resolve(parent).join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
 fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     let err = |e: std::io::Error| format!("Gagal menyalin {}: {e}", from.display());
     fs::create_dir_all(to).map_err(err)?;
@@ -177,7 +195,6 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// Like `ask`, but the model may read files under `reading.folders` (cwd = `reading.root`).
-#[allow(dead_code)]
 pub fn ask_reading(
     system: &str,
     stdin: &str,
@@ -390,7 +407,29 @@ mod tests {
     #[test]
     fn prepare_pack_needs_the_skills_folder() {
         let tmp = tempfile::tempdir().unwrap();
-        let err = prepare_pack(tmp.path(), &tmp.path().join("pack")).unwrap_err();
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let err = prepare_pack(&repo, &tmp.path().join("pack")).unwrap_err();
         assert!(err.contains("skill"), "got {err:?}");
+    }
+
+    #[test]
+    fn prepare_pack_refuses_to_delete_the_repo_or_a_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(repo.join(".claude/skills")).unwrap();
+        std::fs::write(repo.join("keep.txt"), "x").unwrap();
+        for dest in [
+            repo.clone(),
+            repo.join("pack"),
+            tmp.path().to_path_buf(),
+            PathBuf::from("pack"),
+            PathBuf::new(),
+        ] {
+            let err = prepare_pack(&repo, &dest).unwrap_err();
+            assert!(err.contains("tidak aman"), "{dest:?}: {err:?}");
+        }
+        assert!(repo.join("keep.txt").is_file());
+        assert!(repo.join(".claude/skills").is_dir());
     }
 }

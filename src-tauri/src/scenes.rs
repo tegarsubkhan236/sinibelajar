@@ -69,6 +69,14 @@ enum ManifestEntry {
     Full { hash: String, assets: Vec<UsedAsset> },
 }
 
+/// True when the project's scenes were written before Lottie: the next video step rewrites
+/// them all (the scene hash gained the `lottie-v1` marker), so the app warns first.
+pub fn written_before_lottie(dir: &Path) -> bool {
+    let entries: Vec<Option<ManifestEntry>> =
+        Store::read_json(&dir.join(SCENES_DIR).join(MANIFEST_FILE)).unwrap_or_default();
+    entries.iter().flatten().any(|e| matches!(e, ManifestEntry::Hash(_)))
+}
+
 impl ManifestEntry {
     fn hash(&self) -> &str {
         match self {
@@ -1436,6 +1444,13 @@ mod tests {
 
     #[test]
     fn old_manifests_with_bare_hashes_still_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(!written_before_lottie(tmp.path()));
+        std::fs::create_dir_all(tmp.path().join(SCENES_DIR)).unwrap();
+        std::fs::write(tmp.path().join(SCENES_DIR).join(MANIFEST_FILE), r#"[{"hash": "def", "assets": []}, null]"#).unwrap();
+        assert!(!written_before_lottie(tmp.path()));
+        std::fs::write(tmp.path().join(SCENES_DIR).join(MANIFEST_FILE), r#"["abc", null]"#).unwrap();
+        assert!(written_before_lottie(tmp.path()));
         let entries: Vec<Option<ManifestEntry>> = serde_json::from_str(r#"["abc", null, {"hash": "def", "assets": []}]"#).unwrap();
         assert_eq!(entries[0].as_ref().unwrap().hash(), "abc");
         assert!(entries[1].is_none());

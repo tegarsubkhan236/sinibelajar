@@ -46,6 +46,32 @@ function proj(id: string, name: string, statuses: StepStatus[], errors: Partial<
 const D: StepStatus = "done";
 const S: StepStatus = "stale";
 
+// Same animation as renderer/fixtures/lottie-dot.json.
+const MOCK_LOTTIE = {"v": "5.7.4", "fr": 30, "ip": 0, "op": 60, "w": 200, "h": 200, "nm": "lottie-dot", "ddd": 0, "assets": [], "layers": [{"ddd": 0, "ind": 1, "ty": 4, "nm": "dot", "sr": 1, "ip": 0, "op": 60, "st": 0, "bm": 0, "ks": {"o": {"a": 0, "k": 100}, "r": {"a": 0, "k": 0}, "p": {"a": 1, "k": [{"t": 0, "s": [50, 100, 0], "i": {"x": [0.5], "y": [1]}, "o": {"x": [0.5], "y": [0]}}, {"t": 30, "s": [150, 100, 0], "i": {"x": [0.5], "y": [1]}, "o": {"x": [0.5], "y": [0]}}, {"t": 60, "s": [50, 100, 0]}]}, "a": {"a": 0, "k": [0, 0, 0]}, "s": {"a": 0, "k": [100, 100, 100]}}, "shapes": [{"ty": "gr", "nm": "g", "it": [{"ty": "el", "nm": "e", "d": 1, "p": {"a": 0, "k": [0, 0]}, "s": {"a": 0, "k": [60, 60]}}, {"ty": "fl", "nm": "f", "c": {"a": 0, "k": [0.16, 0.45, 0.95, 1]}, "o": {"a": 0, "k": 100}, "r": 1}, {"ty": "tr", "p": {"a": 0, "k": [0, 0]}, "a": {"a": 0, "k": [0, 0]}, "s": {"a": 0, "k": [100, 100]}, "r": {"a": 0, "k": 0}, "o": {"a": 0, "k": 100}}]}]}]};
+
+const LOTTIE_ASSETS = [
+  {
+    id: "a1b2c3d4e5f6",
+    title: "Titik biru",
+    description: "",
+    tags: ["dot", "titik"],
+    width: 200,
+    height: 200,
+    fps: 30,
+    frames: 60,
+    loops: true,
+    has_background: false,
+    source: "file",
+    source_id: null,
+    source_url: "",
+    author: "",
+    licence: "own",
+    licence_note: "",
+    imported_at: "2026-12-16T10:00:00Z",
+    bytes: 1200,
+  },
+];
+
 const WORKSPACES = [
   ws("ws1", "IPA SMP"),
   ws("ws2", LONG_WS),
@@ -205,6 +231,34 @@ export function installMock(scenario: Scenario): void {
           connected: scenario === "full",
           channel: scenario === "full" ? { id: "c1", title: "Belajar Bareng" } : null,
         };
+      case "lottiefiles_status":
+        return { connected: scenario === "full" };
+      case "connect_lottiefiles":
+        return { connected: true };
+      case "disconnect_lottiefiles":
+        return { connected: false };
+      case "search_lottie":
+        if (scenario !== "full") throw "LottieFiles belum terhubung";
+        return [
+          {
+            source_id: "101",
+            name: "Growing plant",
+            json_url: "https://lottie.host/mock/plant.json",
+            page_url: "https://lottiefiles.com/free-animation/growing-plant",
+            author: "ani",
+            in_library: null,
+          },
+        ];
+      case "list_lottie_assets":
+        return scenario === "empty" ? [] : LOTTIE_ASSETS;
+      case "add_lottie_from_search":
+      case "import_lottie_asset":
+      case "update_lottie_asset":
+        return LOTTIE_ASSETS[0];
+      case "remove_lottie_asset":
+        return null;
+      case "preview_lottie_asset":
+        return JSON.stringify(MOCK_LOTTIE);
       case "get_settings":
         return {
           tts_model: "s1",
@@ -263,6 +317,8 @@ export function devRoute(): View | null {
       return { page: "library" };
     case "channel":
       return { page: "channel" };
+    case "assets":
+      return { page: "assets" };
     case "workspace":
       return { page: "workspace", ws: new URLSearchParams(location.search).get("ws") ?? "ws1" };
     case "project": {

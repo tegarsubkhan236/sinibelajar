@@ -362,6 +362,9 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
                   tidak pas dengan suaranya. Buat ulang video kalau ingin pas.
                 </p>
               )}
+              {step === "video" && !isLemo && view.scenes_before_lottie && (
+                <p className="notice">Semua adegan akan ditulis ulang agar bisa memakai aset Lottie.</p>
+              )}
               {step === "video" && isLemo && view.lemo_run && !view.lemo_run.ok && (
                 <p className="step-error" role="alert">
                   Percobaan Lemo terakhir gagal setelah {Math.max(1, Math.round(view.lemo_run.seconds / 60))} mnt
@@ -431,6 +434,16 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
             >
               Buka folder
             </button>
+          )}
+          {!isLemo && project.lottie_note && <p className="notice">{project.lottie_note}</p>}
+          {!isLemo && (project.scene_assets ?? []).some((ids) => ids.length > 0) && (
+            <p className="muted">
+              Aset Lottie per adegan:{" "}
+              {(project.scene_assets ?? [])
+                .map((ids, n) => `${n + 1}: ${ids.length}`)
+                .join(", ")}
+              . Rinciannya ada di Pustaka aset.
+            </p>
           )}
           {project.fallback_scenes.length > 0 && (
             <p className="notice">

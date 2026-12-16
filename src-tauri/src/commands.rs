@@ -36,6 +36,8 @@ pub struct ProjectView {
     pub thumbnail_version: Option<u64>,
     /// Uploading again would update the video on YouTube instead of adding a new one.
     pub upload_updates: bool,
+    /// The scenes were written before Lottie, so the next video step rewrites them all.
+    pub scenes_before_lottie: bool,
     pub caption: Option<CaptionFile>,
     /// The user's choices for the next upload (private unless they chose otherwise).
     pub upload_options: UploadOptions,
@@ -98,6 +100,7 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
         final_version: file_version(&dir.join(combine::FINAL_FILE)),
         thumbnail_version: file_version(&crate::thumbnail::path(&dir)),
         upload_updates: upload::update_target(&dir).is_some(),
+        scenes_before_lottie: scenes::written_before_lottie(&dir),
         caption: Store::read_json::<CaptionFile>(&dir.join(caption::FILE)).ok(),
         upload_options: upload::load_options_or_default(&dir),
         youtube_video: upload::load_result(&dir),

@@ -61,6 +61,10 @@ export interface Project {
   prompt: string;
   steps: Record<Step, StepState>;
   fallback_scenes: number[];
+  /** Lottie asset ids each scene uses, by scene. */
+  scene_assets?: string[][];
+  /** Why the video has fewer Lottie animations than it could (not connected, offline...). */
+  lottie_note?: string | null;
 }
 
 export interface Scene {
@@ -84,6 +88,8 @@ export interface ProjectView {
   thumbnail_version: number | null;
   /** Uploading again updates the video on YouTube instead of adding a new one. */
   upload_updates: boolean;
+  /** The scenes were written before Lottie: the next video step rewrites them all. */
+  scenes_before_lottie?: boolean;
   caption: CaptionFile | null;
   upload_options: UploadOptions;
   youtube_video: Uploaded | null;
@@ -234,6 +240,68 @@ export interface VoicePage {
   has_more: boolean;
 }
 
+export type LottieLicence = "lottie-simple" | "cc0" | "cc-by" | "own" | "purchased" | "other";
+
+export const LICENCE_LABELS: Record<LottieLicence, string> = {
+  "lottie-simple": "Lottie Simple License (LottieFiles)",
+  cc0: "CC0",
+  "cc-by": "CC BY",
+  own: "Buatan sendiri",
+  purchased: "Dibeli",
+  other: "Lainnya",
+};
+
+export interface LottieAsset {
+  id: string;
+  title: string;
+  description: string;
+  tags: string[];
+  width: number;
+  height: number;
+  fps: number;
+  frames: number;
+  loops: boolean;
+  has_background: boolean;
+  source: "lottiefiles" | "file";
+  source_id: string | null;
+  source_url: string;
+  author: string;
+  licence: LottieLicence;
+  licence_note: string;
+  imported_at: string;
+  bytes: number;
+}
+
+export interface LottieHit {
+  source_id: string;
+  name: string;
+  json_url: string;
+  page_url: string;
+  author: string;
+  /** The library id when this animation is already kept. */
+  in_library: string | null;
+}
+
+export interface NewLottieAsset {
+  title: string;
+  description: string;
+  tags: string[];
+  loops: boolean;
+  licence: LottieLicence;
+  licence_note: string;
+  author: string;
+  source_url: string;
+}
+
+export interface LottieAssetEdit {
+  title: string;
+  description: string;
+  tags: string[];
+  loops: boolean;
+  licence: LottieLicence;
+  licence_note: string;
+}
+
 export const STEPS: Step[] = ["narration", "audio", "video", "combine", "caption", "upload"];
 
 /** Steps that the backend can run so far. Grows as each step is built. */
@@ -245,6 +313,27 @@ export const api = {
     invoke<YoutubeStatus>("save_youtube_client", { clientId, clientSecret }),
   connectYoutube: () => invoke<YoutubeChannel>("connect_youtube"),
   disconnectYoutube: () => invoke<YoutubeStatus>("disconnect_youtube"),
+  lottiefilesStatus: () => invoke<{ connected: boolean }>("lottiefiles_status"),
+  connectLottiefiles: () => invoke<{ connected: boolean }>("connect_lottiefiles"),
+  disconnectLottiefiles: () => invoke<{ connected: boolean }>("disconnect_lottiefiles"),
+  searchLottie: (query: string) => invoke<LottieHit[]>("search_lottie", { query }),
+  addLottieFromSearch: (hit: LottieHit) =>
+    invoke<LottieAsset>("add_lottie_from_search", {
+      hit: {
+        source_id: hit.source_id,
+        name: hit.name,
+        json_url: hit.json_url,
+        page_url: hit.page_url,
+        author: hit.author,
+      },
+    }),
+  listLottieAssets: () => invoke<LottieAsset[]>("list_lottie_assets"),
+  importLottieAsset: (text: string, meta: NewLottieAsset) =>
+    invoke<LottieAsset>("import_lottie_asset", { text, meta: { ...meta, source: "file" } }),
+  updateLottieAsset: (id: string, edit: LottieAssetEdit) =>
+    invoke<LottieAsset>("update_lottie_asset", { id, edit }),
+  removeLottieAsset: (id: string) => invoke<void>("remove_lottie_asset", { id }),
+  previewLottieAsset: (id: string) => invoke<string>("preview_lottie_asset", { id }),
   exportPackage: (workspace: string, project: string) =>
     invoke<string>("export_package", { workspace, project }),
   getLearning: () => invoke<Learning>("get_learning"),

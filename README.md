@@ -50,7 +50,7 @@ Setelah minimal tiga video punya angka (tekan **Segarkan** di halaman Channel), 
 
 ## Thumbnail
 
-Setelah video atau gabungan selesai, aplikasi memilih satu gambar dari video sebagai thumbnail (`thumbnail.jpg`). Gambar ini tampil sebagai sampul pemutar, ikut di paket ekspor, dan dipasang ke YouTube saat mengunggah. YouTube hanya menerima thumbnail kustom dari channel yang sudah diverifikasi (nomor telepon); kalau ditolak, video tetap terunggah dan alasannya ditampilkan.
+Setelah video atau gabungan selesai, aplikasi membuat thumbnail (`thumbnail.jpg`) sendiri tanpa memakai token Claude: satu frame dari video dipilih, lalu judul caption ditulis besar di atasnya dengan template tetap. Gambar ini tampil sebagai sampul pemutar, ikut di paket ekspor, dan dipasang ke YouTube saat mengunggah. YouTube hanya menerima thumbnail kustom dari channel yang sudah diverifikasi (nomor telepon); kalau ditolak, video tetap terunggah dan alasannya ditampilkan.
 
 ## Menjalankan
 

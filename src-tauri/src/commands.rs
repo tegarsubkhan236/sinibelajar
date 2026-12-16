@@ -216,6 +216,27 @@ pub fn delete_project(
     state.store.delete_project(&workspace, &project)
 }
 
+/// Title written on the thumbnail: the chosen caption title, else the project name.
+fn thumbnail_title(store: &Store, ws: &str, id: &str) -> String {
+    let from_caption = store
+        .project_dir(ws, id)
+        .ok()
+        .and_then(|d| Store::read_json::<CaptionFile>(&d.join(caption::FILE)).ok())
+        .and_then(|c| c.options.get(c.chosen).map(|o| o.title.clone()))
+        .filter(|t| !t.trim().is_empty());
+    from_caption
+        .or_else(|| store.load_project(ws, id).ok().map(|p| p.name))
+        .unwrap_or_default()
+}
+
+/// Best effort: redraws the thumbnail when the video or the title changed.
+fn refresh_thumbnail(state: &AppState, ws: &str, id: &str) {
+    if let Ok(dir) = state.store.project_dir(ws, id) {
+        let title = thumbnail_title(&state.store, ws, id);
+        let _ = crate::thumbnail::ensure(&dir, &title, &state.renderer_dir);
+    }
+}
+
 #[tauri::command]
 pub fn get_project(
     state: State<'_, AppState>,
@@ -274,6 +295,10 @@ pub fn run_step(
 
         let settings = settings::load(&state.settings_path);
         let model = Some(settings.claude_model.as_str()).filter(|m| !m.is_empty());
+        if matches!(step, Step::Upload) {
+            // The title may have been edited since the last draw.
+            refresh_thumbnail(&state, &workspace, &project);
+        }
         let result = match step {
             Step::Narration => narration::run(
                 &state.store,
@@ -310,12 +335,9 @@ pub fn run_step(
             Step::Upload => upload::run(&state.store, &workspace, &project, &ctx),
         };
 
-        // The picture follows the video. Failing to make it never fails the step.
-        if let (true, Ok(dir)) = (
-            result.is_ok() && matches!(step, Step::Video | Step::Combine),
-            state.store.project_dir(&workspace, &project),
-        ) {
-            let _ = crate::thumbnail::make(&dir);
+        // The picture follows the video and the title. Failing to draw it never fails a step.
+        if result.is_ok() && matches!(step, Step::Video | Step::Combine | Step::Caption) {
+            refresh_thumbnail(&state, &workspace, &project);
         }
         let outcome = finish_step(&state.store, &workspace, &project, step, result);
         state.jobs.finish();
@@ -662,5 +684,6 @@ pub fn export_package(
     workspace: String,
     project: String,
 ) -> Result<String, String> {
+    refresh_thumbnail(&state, &workspace, &project);
     crate::export::run(&state.store, &workspace, &project).map(|p| p.to_string_lossy().into_owned())
 }

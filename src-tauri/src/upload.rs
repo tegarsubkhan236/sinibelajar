@@ -432,9 +432,14 @@ pub fn set_thumbnail(
 }
 
 fn send_thumbnail(ep: &Endpoints, token: &str, dir: &Path, video_id: &str) -> Result<(), String> {
-    // Made again from the final video; an older picture is kept if ffmpeg fails now.
-    let made = thumbnail::make(dir);
+    // The job drew it just before this (title and video are current); a plain frame is only
+    // the last resort for a project that never got one.
     let file = thumbnail::path(dir);
+    let made = if file.is_file() {
+        Ok(true)
+    } else {
+        thumbnail::make(dir)
+    };
     if !file.is_file() {
         return Err(match made {
             Err(e) => format!("Thumbnail tidak dibuat: {e}"),
@@ -1097,7 +1102,9 @@ mod tests {
         let seen: Arc<Mutex<Vec<(String, String, usize)>>> = Arc::default();
         let log = seen.clone();
         let base = serve(Arc::new(move |_m, path, head, body| {
-            log.lock().unwrap().push((path.to_string(), head.to_string(), body.len()));
+            log.lock()
+                .unwrap()
+                .push((path.to_string(), head.to_string(), body.len()));
             Reply::new(200, "{}".to_string())
         }));
         let ep = Endpoints {

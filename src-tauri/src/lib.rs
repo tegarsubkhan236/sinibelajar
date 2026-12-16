@@ -8,6 +8,7 @@ mod jobs;
 mod learn;
 mod lemo;
 mod lemo_conform;
+mod lemo_prompt;
 mod model;
 mod narration;
 mod pipeline;

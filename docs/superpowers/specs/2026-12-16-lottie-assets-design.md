@@ -1,6 +1,6 @@
 # Aset animasi Lottie untuk adegan Remotion (design)
 
-Date: 2026-12-16. Status: draft. The user decided (2026-12-16): assets are searched and downloaded inside the app; Lottie is part of the Remotion engine, with no on/off switch. One decision is still open: which asset source (see **Keputusan pengguna 3**). Nothing is implemented.
+Date: 2026-12-16. Status: draft. The user decided (2026-12-16): assets are searched and downloaded inside the app; Lottie is part of the Remotion engine, with no on/off switch. The user then chose LottieFiles as the only source and wants it used automatically while a video is made (2026-12-16). This uses LottieFiles' official MCP server; one fact about it is still unverified and is checked by the first task of the plan (see Risks). Nothing is implemented.
 
 ## Intent
 
@@ -12,7 +12,9 @@ Why: cartoon-like motion at the same low cost per video as today, without giving
 
 ## Goals
 
-- **Search inside the app** for Lottie animations from an online source, preview them, and add the chosen ones to a local **asset library**, each with its licence and source recorded automatically. Importing a local `.json` file stays possible for the user's own or purchased files.
+- **Automatic LottieFiles use during the video step:** for each scene the app searches LottieFiles' free public library with keywords for that scene, downloads the best few results, checks them, keeps them in a local cache (the **asset library**) with their licence recorded, and offers them to Claude for that scene. No manual step per video.
+- The user signs in to LottieFiles once in Settings (OAuth in the browser, like the YouTube connection).
+- Manual search in the app and importing a local `.json` file stay possible for extra or own files.
 - Claude can place library assets in a scene through one app-owned component, next to its own SVG/CSS drawing, text and charts.
 - Claude chooses assets from a short catalogue (id, title, tags, description, size, length, loops or not); it never sees or edits the JSON.
 - Assets are checked on import, so a scene can only use files that are known, local and safe to render.
@@ -22,7 +24,9 @@ Why: cartoon-like motion at the same low cost per video as today, without giving
 
 ## Non-goals
 
-- No automatic search or download without the user: Claude never searches the source and never downloads; it only uses what is already in the library.
+- Claude never talks to LottieFiles and gets no LottieFiles tool: the app (Rust) searches and downloads with a fixed read-only query, and Claude only chooses from what the app offers.
+- No premium LottieFiles animations, no LottieFiles uploads, no changes to the user's LottieFiles workspace.
+- No unofficial LottieFiles endpoints and no scraping of lottiefiles.com pages.
 - No Lottie editing in the app (colours, layers, text). A later change may add colour swaps.
 - No AI-generated images or video, no photos.
 - No new rule that every scene must contain an asset; Claude may still draw a scene purely in code.
@@ -52,15 +56,13 @@ Why: cartoon-like motion at the same low cost per video as today, without giving
 
 **Decided by the user:** add-on (1), with no switch: every Remotion workspace gets the asset catalogue.
 
-Asset source. The user chose in-app search (option 3 of the first draft). Research on 2026-12-16:
+Asset source. Research on 2026-12-16:
 
-1. **LottieFiles** (largest free library). Free public animations are under the Lottie Simple License: download, modify and publish, commercial use included, attribution optional; the licence does not allow collecting or compiling Files from LottieFiles to build a competing service. Search: there is no documented public search API. The official MCP server (`mcp.lottiefiles.com`) needs OAuth with a LottieFiles account and works on the account's own workspace. An undocumented GraphQL endpoint (`graphql.lottiefiles.com/2022-08`, query `searchPublicAnimations`, fields such as `name`, `jsonUrl`, `lottieUrl`, `createdBy`) answers anonymously today, per a third-party project's check in Oct 2026. LottieFiles' Fair Usage Policy forbids "bots, scripts, scrapers or other automated means to search, download ... other than through our official plugins, integrations and APIs within their limits". Using the undocumented endpoint is therefore a grey zone and can stop working without notice. Not verified from here: this environment cannot reach lottiefiles.com.
-2. **IconScout Lottie API** (official, documented REST). Needs the user's own Client ID and Client Secret (free key, no card). Free plan: 250 credits a month, about 50 Lottie downloads, free animations only; searching costs nothing; paid plans from $99 a month. Every plan includes a royalty-free commercial licence (its exact wording for video use must be checked before shipping).
-3. Both behind one source interface, starting with one.
+1. **LottieFiles through its official MCP server (chosen by the user).** `https://mcp.lottiefiles.com/mcp`, Streamable HTTP, OAuth 2.1 with PKCE and the user's own LottieFiles account (free account; no paid plan named in the docs; no API key). One scope, `mcp:full` (same access as the user). Access tokens last 10 minutes and rotate through refresh tokens; idle sessions end after 30 minutes. Limits: 60 requests per second (HTTP 429 with `Retry-After` above that); `graphql_execute` documents are capped at depth 10, responses at 1 MB, upstream calls at 30 s; no subscriptions. Tools: `operations_list`, `schema_search`, `schema_details`, `graphql_execute` ("executes a complete GraphQL document against the LottieFiles API with your account's permissions"). LottieFiles' docs say not to scrape or enumerate the animation library and to use the MCP server or the website instead, and the Fair Usage Policy allows automated search and download only "through our official plugins, integrations and APIs within their limits"; the MCP server is such an official channel. Free public animations are under the Lottie Simple License: commercial use, modification and publishing allowed, attribution optional; not allowed: collecting or compiling Files from LottieFiles to build a competing service. A per-user cache of the animations used in that user's own videos is not a competing service.
+2. **IconScout Lottie API** (official REST, free key, about 50 downloads a month free). Not chosen; it can be added later behind the same source interface.
+3. **The undocumented anonymous GraphQL endpoint.** Rejected: not an official API under the Fair Usage Policy.
 
-**Keputusan pengguna 3:** which source. The assistant's pick: IconScout first, because it is an official API with clear terms; LottieFiles can be added later if LottieFiles publishes a search API or grants access.
-
-Whatever the source, the app keeps the same per-asset licence record, filled from the source (source name, page URL, author, licence id and licence URL) instead of typed by hand.
+**Unverified (checked first, see Risks):** the docs do not list the GraphQL operations. A third-party check (Oct 2026) saw an operation `searchPublicAnimations(query, first)` with fields `id`, `name`, `jsonUrl`, `lottieUrl`, `url`, `createdBy { username }` on the GraphQL API that the MCP server exposes. Whether the MCP's `graphql_execute` allows that public-library search for a signed-in user, and whether `jsonUrl` downloads the Lottie JSON, must be confirmed with a real account before any other work.
 
 ## Design
 
@@ -84,20 +86,31 @@ Whatever the source, the app keeps the same per-asset licence record, filled fro
 | `loops` | the user's answer at import: does the end flow back into the start |
 | `has_background` | the user's answer: does the animation paint a full background |
 | `source_url`, `author` | as the user typed them (may be empty for own work) |
-| `source` | `iconscout`, `lottiefiles` or `file` (imported by hand) |
-| `licence` | one of `lottie-simple`, `iconscout-free`, `cc0`, `cc-by`, `own`, `purchased`, `other`; filled from the source, required for files |
+| `source` | `lottiefiles` or `file` (imported by hand) |
+| `licence` | one of `lottie-simple`, `cc0`, `cc-by`, `own`, `purchased`, `other`; filled from the source, required for files |
 | `licence_note` | free text, required for `other`, `cc-by` (the attribution line) and `purchased` |
 | `imported_at`, `sha256`, `bytes` | bookkeeping |
 
 The user can edit title, description, tags, loops, background and licence fields later. Editing metadata does not change the id; replacing the file does.
 
-### Search and download (Rust, `lottie_source.rs`)
+### LottieFiles connection (Rust, `lottiefiles.rs`)
 
-- A `Source` trait with `search(query, page) -> Vec<Hit>` and `download(hit) -> bytes`, plus `licence(hit) -> Licence`. One implementation for the chosen source, injectable like `fish.rs` and `youtube.rs` so tests run against a fake server (`testserver.rs`).
-- A hit carries: source id, title, author, preview URL (GIF/PNG or the Lottie JSON for an in-app player), page URL, licence, free or not. Only free, commercially usable hits are shown; premium hits are not listed.
-- The source's keys (if any) are secrets in the Credential Manager (`secrets.rs`), set in Settings like the Fish Audio key; never in files, prompts or logs.
-- Search is only ever started by the user typing in the **Pustaka aset** page; results are paged (12 per page). "Tambah ke pustaka" downloads that one file, runs the import checks below, and stores the licence record. Nothing is downloaded in bulk, and nothing is downloaded by Claude.
-- Network errors and quota errors are shown in Indonesian ("Kuota unduhan bulan ini habis" and similar).
+- **Sign-in:** an MCP client over Streamable HTTP, written in Rust with `ureq` (no new runtime). OAuth 2.1 with PKCE and a loopback redirect (`127.0.0.1:<random port>`), discovered from the server's OAuth metadata (standard MCP authorization), client registered dynamically or by client metadata document as the server supports. Reuse the loopback, PKCE and fake-server pieces of `youtube.rs`. Refresh token in the Credential Manager (`secrets.rs`); only the LottieFiles username is cached in `lottiefiles.json` next to `settings.json`. Settings shows **Hubungkan LottieFiles** / **Putuskan**. `Endpoints` injectable, so tests run against a local fake MCP server (`testserver.rs`).
+- **Fixed queries only:** the app sends exactly two GraphQL documents through `graphql_execute`, written as constants in the code: the public search (query text, page size) and, if needed, an animation-by-id lookup. No mutations ever: the client refuses any document that is not one of these constants, because `mcp:full` would also allow changes to the user's LottieFiles workspace. Claude never sees the token or the MCP server.
+- **Download:** a plain HTTPS GET of the `jsonUrl` (or the URL the lookup returns) for one chosen hit; the host must be a LottieFiles host (allow-list in code); size cap as in the import checks; then the import checks below.
+- **Limits:** at most one request in flight, a small spacing between calls, `Retry-After` honoured on 429, and a per-video cap (default 8 searches and 24 downloads, builder may tune) so a long video cannot hammer the service. Session expiry and 401 trigger one token refresh, then an Indonesian error asking to reconnect.
+
+### Automatic assets per scene (video step)
+
+1. **Keywords:** the narration step's JSON schema gains `lottie_keywords` per scene: 1 to 3 short English search terms for things that can be shown as an animation (LottieFiles is tagged in English). Old `narration.json` files without the field: the video step asks Claude once for the keywords of all scenes (one small call, no tools) and stores them next to the scenes.
+2. **Search and cache:** for each scene whose scene code cannot be reused, the app first looks in the cache for assets already tagged with those keywords; if fewer than 3 match, it searches LottieFiles for each keyword (first page, 8 hits), skips premium or non-free hits, downloads up to 3 new ones per scene, runs the import checks, and stores passing files in the library with `source = lottiefiles`, `licence = lottie-simple`, title, author, page URL and the keywords as tags.
+3. **Offer:** the catalogue block for that scene lists the scene's matching assets first (from search and cache), then style-tagged library assets, up to the catalogue limit. Claude may use them or none.
+4. **Failures never stop the video:** not connected, offline, quota, a refused file or a timeout only mean fewer assets; the scene is written with whatever is in the cache, else code-only. The video step's result line says how many assets came from LottieFiles and, when it could not search, why ("LottieFiles belum terhubung", "Tidak bisa menghubungi LottieFiles").
+5. **Progress:** the video step reports "Mencari aset LottieFiles untuk adegan N" before each scene's Claude call.
+
+### Manual search and import
+
+The **Pustaka aset** page keeps a **Cari** tab that runs the same fixed search for the user, with **Tambah** per result, and **Impor file Lottie** for own or purchased files (licence required). These add to the same library.
 
 ### Import checks (Rust, `lottie.rs`)
 
@@ -160,13 +173,13 @@ Scenes import one app-owned module: `import { Aset } from "./aset";`
 - Scene hash: add a fixed marker `lottie-v1`, and store in the scene manifest the ids and sha256 of the assets each scene used. The catalogue itself is not in the hash, so adding an asset to the library does not rewrite every scene. A scene is reused only while its assets still exist with the same sha256.
 - Render job: resolve the used ids to library files; a missing file (asset deleted after the scene was written) fails the render with "Aset ... sudah dihapus dari pustaka. Buat ulang video." and marks that scene for regeneration.
 - `export.rs`: write `aset-lisensi.txt` into the export folder when any asset was used: title, author, source, licence, attribution note.
-- Commands: `search_lottie`, `add_lottie_from_search`, `list_lottie_assets`, `import_lottie_asset`, `update_lottie_asset`, `remove_lottie_asset`, `preview_lottie_asset` (returns the JSON for the UI player). Add to `generate_handler!`.
+- Commands: `connect_lottiefiles`, `disconnect_lottiefiles`, `lottiefiles_status`, `search_lottie`, `add_lottie_from_search`, `list_lottie_assets`, `import_lottie_asset`, `update_lottie_asset`, `remove_lottie_asset`, `preview_lottie_asset` (returns the JSON for the UI player). Add to `generate_handler!`.
 
 ### UI changes (Indonesian)
 
 - New page **Pustaka aset** (sidebar entry next to Channel) with two tabs. **Cari**: a search box, 12 results per page with Sebelumnya / Berikutnya, each result shows its preview, title, author and licence, and a **Tambah** button. **Pustaka**: grid of library cards, each playing the asset with `lottie-web` in the webview (the app's own window, fine because the file passed the import checks), title, tags and a licence pill, with edit and delete (asks first, says which projects use it). **Impor file Lottie** (file picker, `.json` only) stays for own or purchased files.
 - Add/import dialog: preview, title, description, tags, "berulang?", "ada latar?". For a search result the licence fields are filled and read-only; for a file the licence is a required select and "Simpan" is disabled until it is chosen.
-- Settings: the source's key fields (if the chosen source needs one), stored with **Simpan kunci**.
+- Settings: **Hubungkan LottieFiles** with the signed-in username, and **Putuskan**. `connect_lottiefiles` takes the single job slot, like `connect_youtube`, so `cancel_job` stops the wait.
 - Workspace settings: a line under the style picker saying how many library assets match the chosen style, with a link to **Pustaka aset**. Nothing to switch.
 - Project page, video step: the scene list shows which assets each scene used.
 
@@ -189,10 +202,20 @@ Scenes import one app-owned module: `import { Aset } from "./aset";`
 - `renderer/render.test.mjs`: one real render of a fixture scene using a small, original Lottie fixture written for the tests (`renderer/fixtures/lottie-dot.json`, a bouncing dot, licence `own`), checks the mp4 exists with the expected frame count, and a `check` run that renders three stills.
 - `src-tauri` `lottie.rs` unit tests: valid file imports with the right metadata; refused for expressions, external image, external font, too large, bad JSON, missing licence; duplicate keeps the first; metadata edit keeps the id.
 - `scenes.rs`: catalogue block appears only when the library is non-empty; style filter and ranking; the `lottie-v1` marker changes old hashes once; adding a library asset reuses existing scenes; a scene whose asset file changed or was removed is regenerated; a render with a deleted asset fails with the Indonesian message.
-- `lottie_source.rs`: search paging, free-only filter, licence mapping, quota and network errors, against a fake source server; keys never appear in errors or logs.
+- `lottiefiles.rs`, against a fake MCP + OAuth server: login with PKCE and loopback; token refresh on 401; only the fixed documents are ever sent (a test asserts every request body); free-only filter; download host allow-list; 429 with `Retry-After`; per-video caps; tokens never appear in errors or logs.
+- Video step with a fake LottieFiles: assets found and offered per scene; cache hit skips the search; not connected and offline both still produce a video with a result note.
+- Narration: `lottie_keywords` parsed; old files without it trigger the one keyword call.
+- Live (`#[ignore]`, by hand): `cargo test live_lottiefiles -- --ignored` signs in with a real account, searches "cat", downloads one hit and passes the import checks.
 - `export.rs`: `aset-lisensi.txt` written only when assets were used, with the attribution note.
 - Live (`#[ignore]`, by hand): one real scene with two library assets through real Claude, `cargo test live_lottie -- --ignored`.
 - UI: checked in a headless browser against `src/dev/mockTauri.ts` with mocked assets (as for Lemo); the frontend has no test runner.
+
+## Risks
+
+- **Unverified operation (gate):** if the MCP's `graphql_execute` cannot search the public library or return a downloadable JSON URL for a signed-in user, the automatic flow cannot be built officially. Task 1 of the plan checks this with a real account (Fauzi's), by hand, before anything else, and records the exact operation and fields here. If it fails, work stops and the options go back to the user: ask LottieFiles for API access, or IconScout.
+- **Undocumented schema:** the GraphQL reference is "coming soon", so fields may change. The two fixed documents live in one file and the live test catches a change.
+- **Broad scope:** `mcp:full` gives the app the user's full LottieFiles access; mitigated by the fixed-document rule and by saying so on the connect button's hint.
+- **Token handling:** like YouTube, the refresh token is a secret in the Credential Manager only.
 
 ## Left to the builder
 
@@ -205,4 +228,4 @@ Scenes import one app-owned module: `import { Aset } from "./aset";`
 
 - Pin one character per project for visual continuity across scenes.
 - Colour swaps per style palette.
-- A second asset source behind the same interface.
+- IconScout as a second source behind the same interface.

@@ -140,6 +140,8 @@ mod tests {
                 aspect: Aspect::Landscape,
                 voice_id: String::new(),
                 animation_style: "custom".to_string(),
+                video_engine: "remotion".to_string(),
+                lemo_style: String::new(),
             })
             .unwrap();
         let mut cache = Cache {

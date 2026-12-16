@@ -15,6 +15,10 @@ export interface Workspace {
   aspect: Aspect;
   voice_id: string;
   animation_style: string;
+  /** `remotion` (default) or `lemo`. */
+  video_engine: "remotion" | "lemo";
+  /** Lemo style slug, used when `video_engine` is `lemo`. */
+  lemo_style: string;
 }
 
 export interface StepState {
@@ -129,6 +133,8 @@ export interface Settings {
   claude_model: string;
   learn_from_channel: boolean;
   claude_reads_skills: boolean;
+  lemo_budget_usd: number;
+  lemo_consent: boolean;
   has_fish_key: boolean;
 }
 
@@ -243,6 +249,8 @@ export const api = {
     claude_model: string,
     learn_from_channel: boolean,
     claude_reads_skills: boolean,
+    lemo_budget_usd: number,
+    lemo_consent: boolean,
     fish_key: string | null,
   ) =>
     invoke<void>("save_settings", {
@@ -250,6 +258,8 @@ export const api = {
       claudeModel: claude_model,
       learnFromChannel: learn_from_channel,
       claudeReadsSkills: claude_reads_skills,
+      lemoBudgetUsd: lemo_budget_usd,
+      lemoConsent: lemo_consent,
       fishKey: fish_key,
     }),
   checkTools: () => invoke<ToolStatus[]>("check_tools"),

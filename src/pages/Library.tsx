@@ -33,6 +33,8 @@ export function Library({ go }: { go: Go }) {
         voice_id: "",
         // Default style for new workspaces; must be an id in the catalogue (src-tauri/src/styles.rs).
         animation_style: "notebook",
+        video_engine: "remotion",
+        lemo_style: "",
       });
       setName("");
       go({ page: "workspace", ws: ws.id });

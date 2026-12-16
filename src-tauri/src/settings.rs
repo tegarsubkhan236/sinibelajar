@@ -22,6 +22,18 @@ pub struct Settings {
     /// Claude reads the style guide and Remotion skills itself while writing scenes.
     #[serde(default = "default_true")]
     pub claude_reads_skills: bool,
+    /// Money cap (USD) for one Lemo film; the Claude CLI stops the run when it is reached.
+    #[serde(default = "default_lemo_budget")]
+    pub lemo_budget_usd: f64,
+    /// The user accepted that Claude runs commands on this computer for Lemo films.
+    #[serde(default)]
+    pub lemo_consent: bool,
+}
+
+pub const DEFAULT_LEMO_BUDGET: f64 = 10.0;
+
+fn default_lemo_budget() -> f64 {
+    DEFAULT_LEMO_BUDGET
 }
 
 fn default_true() -> bool {
@@ -35,6 +47,8 @@ impl Default for Settings {
             claude_model: String::new(),
             learn_from_channel: true,
             claude_reads_skills: true,
+            lemo_budget_usd: DEFAULT_LEMO_BUDGET,
+            lemo_consent: false,
         }
     }
 }
@@ -51,6 +65,12 @@ impl Settings {
             claude_model: self.claude_model.trim().to_string(),
             learn_from_channel: self.learn_from_channel,
             claude_reads_skills: self.claude_reads_skills,
+            lemo_budget_usd: if self.lemo_budget_usd.is_finite() {
+                self.lemo_budget_usd.clamp(1.0, 50.0)
+            } else {
+                DEFAULT_LEMO_BUDGET
+            },
+            lemo_consent: self.lemo_consent,
         }
     }
 }
@@ -93,6 +113,8 @@ mod tests {
             claude_model: "claude-sonnet-5-5".to_string(),
             learn_from_channel: false,
             claude_reads_skills: false,
+            lemo_budget_usd: 7.5,
+            lemo_consent: true,
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), s);
@@ -110,11 +132,43 @@ mod tests {
         let s = Settings {
             tts_model: "  ".to_string(),
             claude_model: " opus ".to_string(),
-            learn_from_channel: true,
-            claude_reads_skills: true,
+            ..Settings::default()
         }
         .normalized();
         assert_eq!(s.tts_model, "s3-pro");
         assert_eq!(s.claude_model, "opus");
+    }
+
+    #[test]
+    fn settings_defaults_for_lemo() {
+        let s = Settings::default();
+        assert_eq!(s.lemo_budget_usd, 10.0);
+        assert!(!s.lemo_consent);
+    }
+
+    #[test]
+    fn normalize_clamps_budget() {
+        let with = |b: f64| {
+            Settings {
+                lemo_budget_usd: b,
+                ..Settings::default()
+            }
+            .normalized()
+            .lemo_budget_usd
+        };
+        assert_eq!(with(0.2), 1.0);
+        assert_eq!(with(99.0), 50.0);
+        assert_eq!(with(f64::NAN), 10.0);
+        assert_eq!(with(12.5), 12.5);
+    }
+
+    #[test]
+    fn old_settings_file_keeps_working() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"claude_model":"x"}"#).unwrap();
+        let loaded = load(&path);
+        assert_eq!(loaded.lemo_budget_usd, 10.0);
+        assert!(!loaded.lemo_consent);
     }
 }

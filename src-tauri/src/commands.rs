@@ -49,6 +49,8 @@ pub struct SettingsView {
     pub claude_model: String,
     pub learn_from_channel: bool,
     pub claude_reads_skills: bool,
+    pub lemo_budget_usd: f64,
+    pub lemo_consent: bool,
     pub has_fish_key: bool,
 }
 
@@ -377,6 +379,8 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsView {
         claude_model: s.claude_model,
         learn_from_channel: s.learn_from_channel,
         claude_reads_skills: s.claude_reads_skills,
+        lemo_budget_usd: s.lemo_budget_usd,
+        lemo_consent: s.lemo_consent,
         has_fish_key: secrets::get_fish_key()
             .map(|k| k.is_some())
             .unwrap_or(false),
@@ -384,6 +388,7 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsView {
 }
 
 /// A blank or missing `fish_key` leaves the stored key unchanged.
+#[allow(clippy::too_many_arguments)] // one named invoke argument per setting
 #[tauri::command]
 pub fn save_settings(
     state: State<'_, AppState>,
@@ -391,6 +396,8 @@ pub fn save_settings(
     claude_model: String,
     learn_from_channel: bool,
     claude_reads_skills: bool,
+    lemo_budget_usd: f64,
+    lemo_consent: bool,
     fish_key: Option<String>,
 ) -> Result<(), String> {
     let new = Settings {
@@ -398,6 +405,8 @@ pub fn save_settings(
         claude_model,
         learn_from_channel,
         claude_reads_skills,
+        lemo_budget_usd,
+        lemo_consent,
     }
     .normalized();
     settings::save(&state.settings_path, &new)?;
@@ -565,6 +574,8 @@ mod tests {
                 aspect: Aspect::Landscape,
                 voice_id: String::new(),
                 animation_style: "custom".to_string(),
+                video_engine: "remotion".to_string(),
+                lemo_style: String::new(),
             })
             .unwrap();
         let p = store.create_project(&ws.id, "P").unwrap();

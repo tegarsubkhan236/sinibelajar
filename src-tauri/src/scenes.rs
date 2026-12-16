@@ -475,6 +475,8 @@ mod tests {
             aspect: Aspect::Landscape,
             voice_id: String::new(),
             animation_style: "custom".to_string(),
+            video_engine: "remotion".to_string(),
+            lemo_style: String::new(),
         }
     }
 
@@ -551,6 +553,8 @@ mod tests {
     fn notebook() -> Workspace {
         Workspace {
             animation_style: "notebook".to_string(),
+            video_engine: "remotion".to_string(),
+            lemo_style: String::new(),
             ..workspace()
         }
     }

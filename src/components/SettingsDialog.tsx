@@ -74,6 +74,8 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
         settings.claude_model,
         settings.learn_from_channel,
         settings.claude_reads_skills,
+        settings.lemo_budget_usd,
+        settings.lemo_consent,
         fishKey.trim() || null,
       );
       onClose();

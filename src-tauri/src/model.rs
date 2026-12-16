@@ -36,6 +36,20 @@ pub struct Workspace {
     /// Id from the style catalogue; files from before styles existed load as `custom`.
     #[serde(default = "custom_style")]
     pub animation_style: String,
+    /// `remotion` (default) or `lemo`: which engine makes the video step.
+    #[serde(default = "remotion_engine")]
+    pub video_engine: String,
+    /// Lemo style slug; only used when `video_engine` is `lemo`.
+    #[serde(default)]
+    pub lemo_style: String,
+}
+
+pub const ENGINE_REMOTION: &str = "remotion";
+#[allow(dead_code)] // used by the video step in a later task
+pub const ENGINE_LEMO: &str = "lemo";
+
+fn remotion_engine() -> String {
+    ENGINE_REMOTION.to_string()
 }
 
 fn custom_style() -> String {
@@ -185,5 +199,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ws.animation_style, "custom");
+    }
+
+    #[test]
+    fn workspace_without_engine_fields_loads_as_remotion() {
+        let ws: Workspace = serde_json::from_str(
+            r#"{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"16:9","voice_id":""}"#,
+        )
+        .unwrap();
+        assert_eq!(ws.video_engine, ENGINE_REMOTION);
+        assert_eq!(ws.lemo_style, "");
     }
 }

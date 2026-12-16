@@ -22,11 +22,48 @@ pub struct StyleFiles {
     pub example: String,
 }
 
-const STYLES: &[Style] = &[Style {
-    id: "notebook",
-    name: "Kertas Buku Tulis",
-    summary: "Halaman buku tulis dengan garis margin merah, tinta biru tua, dan sorotan pensil kuning.",
-}];
+const STYLES: &[Style] = &[
+    Style {
+        id: "flat-design",
+        name: "Flat Design",
+        summary: "Bentuk geometris sederhana dengan warna solid, tanpa garis tepi dan bayangan.",
+    },
+    Style {
+        id: "cartoon",
+        name: "Cartoon",
+        summary: "Kartun ceria dengan garis tepi tebal, warna cerah, dan gerak lentur.",
+    },
+    Style {
+        id: "whiteboard",
+        name: "Whiteboard",
+        summary: "Spidol yang menggambar garis demi garis di papan tulis putih.",
+    },
+    Style {
+        id: "paper-cutout",
+        name: "Paper Cutout",
+        summary: "Potongan kertas berlapis dengan bayangan, bergerak patah-patah ala stop-motion.",
+    },
+    Style {
+        id: "pixel-art",
+        name: "Pixel Art",
+        summary: "Gaya game retro dari kotak piksel besar dan palet warna kecil.",
+    },
+    Style {
+        id: "motion-infographic",
+        name: "Motion Infographic",
+        summary: "Diagram bersih dengan batang, angka berhitung, dan label yang muncul bergantian.",
+    },
+    Style {
+        id: "notebook",
+        name: "Kertas Buku Tulis",
+        summary: "Halaman buku tulis dengan garis margin merah, tinta biru tua, dan sorotan pensil kuning.",
+    },
+    Style {
+        id: "doodle-line",
+        name: "Doodle Garis",
+        summary: "Coretan pulpen yang bergoyang dengan warna isi sedikit meleset dari garis.",
+    },
+];
 
 pub fn all() -> &'static [Style] {
     STYLES

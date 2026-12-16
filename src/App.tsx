@@ -32,8 +32,8 @@ export type StartJob = (
 /** Tools the app needs today. The render engine is added when the video step exists. */
 const REQUIRED_NOW = ["claude", "node", "ffmpeg", "ffprobe", "renderer"];
 
-function App() {
-  const [view, setView] = useState<View>({ page: "library" });
+function App({ initialView }: { initialView?: View }) {
+  const [view, setView] = useState<View>(initialView ?? { page: "library" });
   const [job, setJob] = useState<JobProgress | null>(null);
   const [tick, setTick] = useState(0);
   const [tools, setTools] = useState<ToolStatus[]>([]);

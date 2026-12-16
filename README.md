@@ -5,12 +5,13 @@ Aplikasi desktop (Windows) untuk membuat video animasi edukasi. Anda hanya menul
 ## Cara kerja
 
 1. **Workspace** menyimpan aturan prompt (narasi, gaya visual, bahasa, rasio video, suara). Setiap **project** di dalamnya memakai aturan itu.
-2. Di project, jalankan empat langkah berurutan:
+2. Di project, jalankan enam langkah berurutan:
    1. **Narasi**: Claude menyusun adegan dari prompt Anda.
    2. **Suara**: Fish Audio membacakan tiap adegan.
    3. **Video**: Claude menulis animasi (kode Remotion) per adegan, lalu dirender di komputer ini. Durasi tiap adegan mengikuti suaranya.
    4. **Gabung**: ffmpeg menyatukan video dan suara menjadi `final.mp4`.
    5. **Caption**: Claude menulis tiga pilihan judul, hook, deskripsi, dan hashtag untuk memposting video. Anda pilih satu, edit, lalu salin.
+   6. **Unggah**: video akhir dan caption terpilih diunggah ke channel YouTube yang terhubung. Pilih Pribadi, Tidak publik, Publik, atau jadwalkan tayang.
 3. Hasil: video 720p, 30 fps (16:9, 9:16 atau 1:1).
 
 Mengubah langkah sebelumnya menandai langkah sesudahnya "usang" sampai dijalankan ulang.
@@ -31,7 +32,7 @@ Dibuat sekali, gratis, sekitar 15 menit:
 3. Di **Credentials** buat **OAuth client ID** bertipe **Desktop app**. Salin Client ID dan Client secret.
 4. Di aplikasi: Pengaturan, isi kedua kunci itu, klik **Simpan kunci Google**, lalu **Hubungkan channel** dan setujui izin di browser.
 
-Selama aplikasi Google berstatus Testing, login berlaku sekitar 7 hari lalu perlu dihubungkan lagi. Video yang diunggah lewat API dari proyek yang belum diaudit Google dapat dibatasi ke Private.
+Selama aplikasi Google berstatus Testing, login berlaku sekitar 7 hari lalu perlu dihubungkan lagi. Video yang diunggah lewat API dari proyek yang belum diaudit Google dapat dibatasi ke Private oleh YouTube, apa pun pilihan Anda di aplikasi, sampai proyek itu lolos [audit kepatuhan](https://developers.google.com/youtube/v3/guides/quota_and_compliance_audits). Satu unggahan memakai kuota API harian (bawaan 10.000 unit).
 
 ## Menjalankan
 

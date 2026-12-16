@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-SiniBelajar is a Tauri 2 desktop app with a React 19 + TypeScript frontend built by Vite. All five pipeline steps (narration, audio, video, combine, caption) are implemented; the UI text is Indonesian.
+SiniBelajar is a Tauri 2 desktop app with a React 19 + TypeScript frontend built by Vite. All six pipeline steps (narration, audio, video, combine, caption, upload) are implemented; the UI text is Indonesian.
 
 ## Product
 
@@ -70,7 +70,7 @@ Changes that span both sides:
 
 ### Pipeline
 
-Five steps per project, `narration → audio → video → combine → caption` (`model.rs` `Step`, `pipeline.rs`). A step runs only when the previous one is `Done`; a success marks later `Done` steps `Stale`; a failure only records the error and keeps the earlier result. One job runs at a time (`jobs.rs`) and can be cancelled; `commands.rs` `run_step` runs it on a thread and emits `job-progress` / `job-finished`.
+Six steps per project, `narration → audio → video → combine → caption → upload` (`model.rs` `Step`, `pipeline.rs`). A step runs only when the previous one is `Done`; a success marks later `Done` steps `Stale`; a failure only records the error and keeps the earlier result. One job runs at a time (`jobs.rs`) and can be cancelled; `commands.rs` `run_step` runs it on a thread and emits `job-progress` / `job-finished`.
 
 | Step | Module | What it does |
 |---|---|---|
@@ -79,6 +79,7 @@ Five steps per project, `narration → audio → video → combine → caption` 
 | video | `scenes.rs`, `render.rs`, `renderer/` | Claude writes one Remotion TSX per scene, `renderer` validates and test-renders it (3 attempts, then a fallback template), then renders the silent `video.mp4`. Scene length = audio duration. Built in `staging/` and swapped in only on success. |
 | combine | `combine.rs` | ffmpeg pads each audio track to its scene length, concatenates, copies the video stream and writes `final.mp4`. May run on an out-of-date video (new voice): then the video is re-encoded to the audio length. |
 | caption | `caption.rs` | Claude writes 3 styles (title, hook, description, hashtags) from the narration and the workspace `caption_rules`; output is validated against YouTube limits (title 100, description 5000, 5 hashtags) with up to 3 attempts; the user edits it in `CaptionEditor.tsx`; stored in `caption.json`. |
+| upload | `upload.rs`, `youtube.rs` | Uploads `final.mp4` with the chosen caption through the YouTube resumable upload API (8 MiB chunks, resumes after a failed chunk, cancellable). Options (private/unlisted/public or a scheduled `publishAt`, AI-content flag) are in `upload.json`; the result is in `youtube-video.json`. Category is Education, never made-for-kids. Tests run against a fake YouTube (`testserver.rs`); a real upload is checked by hand. Projects of unaudited API clients may be forced to Private by YouTube. |
 
 YouTube login (`youtube.rs`): OAuth for desktop apps with a loopback redirect (`127.0.0.1:<random port>`) and PKCE, using the user's own Google Cloud client. The Client ID/secret and the refresh token are in the Credential Manager (`secrets.rs`); only the channel name is cached in `youtube.json` next to `settings.json`. `Endpoints` is injectable, so tests run the whole login against a local fake Google; the real login cannot be automated and is checked by hand from Settings. `connect_youtube` takes the single job slot so `cancel_job` stops the wait.
 

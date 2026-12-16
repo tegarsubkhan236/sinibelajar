@@ -1,11 +1,12 @@
 use crate::model::{Step, StepStatus, Steps};
 
-const ORDER: [Step; 5] = [
+const ORDER: [Step; 6] = [
     Step::Narration,
     Step::Audio,
     Step::Video,
     Step::Combine,
     Step::Caption,
+    Step::Upload,
 ];
 
 fn position(step: Step) -> usize {
@@ -106,6 +107,17 @@ mod tests {
         succeed(&mut s, Step::Narration);
         assert_eq!(s.caption.status, StepStatus::Stale);
         assert_eq!(s.combine.status, StepStatus::Stale);
+    }
+
+    #[test]
+    fn upload_needs_the_caption_and_goes_stale_with_earlier_steps() {
+        let mut s = all_done();
+        s.caption.status = StepStatus::Empty;
+        assert!(!can_run(&s, Step::Upload));
+        s.caption.status = StepStatus::Done;
+        assert!(can_run(&s, Step::Upload));
+        succeed(&mut s, Step::Caption);
+        assert_eq!(s.upload.status, StepStatus::Stale);
     }
 
     #[test]

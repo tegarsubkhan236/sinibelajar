@@ -29,6 +29,8 @@ pub struct Endpoints {
     pub token: String,
     pub channels: String,
     pub revoke: String,
+    /// Start of a resumable video upload.
+    pub upload: String,
 }
 
 impl Default for Endpoints {
@@ -38,6 +40,7 @@ impl Default for Endpoints {
             token: "https://oauth2.googleapis.com/token".to_string(),
             channels: "https://www.googleapis.com/youtube/v3/channels".to_string(),
             revoke: "https://oauth2.googleapis.com/revoke".to_string(),
+            upload: "https://www.googleapis.com/upload/youtube/v3/videos".to_string(),
         }
     }
 }
@@ -311,8 +314,6 @@ pub fn fetch_channel(ep: &Endpoints, access_token: &str) -> Result<Channel, Stri
 }
 
 /// A fresh access token from the stored refresh token (they last about an hour).
-/// Used by the upload step; only the tests call it for now.
-#[allow(dead_code)]
 pub fn access_token(
     ep: &Endpoints,
     client: &Client,
@@ -545,59 +546,12 @@ mod tests {
 
     type Handler = dyn Fn(&str, &str, &str, &str) -> (u16, String) + Send + Sync;
 
-    /// Serves `handler(method, path_and_query, headers, body)` on a local port, forever.
+    /// Serves `handler(method, path_and_query, headers, body)` on a local port.
     fn pretend_google(handler: Arc<Handler>) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let handler = handler.clone();
-                std::thread::spawn(move || serve_one(stream, &*handler));
-            }
-        });
-        base
-    }
-
-    fn serve_one(mut stream: TcpStream, handler: &Handler) {
-        let mut data = Vec::new();
-        let mut buf = [0u8; 4096];
-        let (head_end, content_length) = loop {
-            let n = stream.read(&mut buf).unwrap_or(0);
-            if n == 0 {
-                return;
-            }
-            data.extend_from_slice(&buf[..n]);
-            let text = String::from_utf8_lossy(&data).to_string();
-            if let Some(end) = text.find("\r\n\r\n") {
-                let len = text[..end]
-                    .lines()
-                    .find_map(|l| {
-                        l.to_lowercase()
-                            .strip_prefix("content-length:")
-                            .map(|v| v.trim().parse::<usize>().unwrap_or(0))
-                    })
-                    .unwrap_or(0);
-                break (end + 4, len);
-            }
-        };
-        while data.len() < head_end + content_length {
-            let n = stream.read(&mut buf).unwrap_or(0);
-            if n == 0 {
-                break;
-            }
-            data.extend_from_slice(&buf[..n]);
-        }
-        let text = String::from_utf8_lossy(&data).to_string();
-        let head = &text[..head_end - 4];
-        let body = &text[head_end..];
-        let mut first = head.lines().next().unwrap_or("").split_whitespace();
-        let (method, path) = (first.next().unwrap_or(""), first.next().unwrap_or(""));
-        let (status, reply) = handler(method, path, head, body);
-        let _ = write!(
-            stream,
-            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
-            reply.len()
-        );
+        crate::testserver::serve(Arc::new(move |method, path, head, body| {
+            let (status, reply) = handler(method, path, head, &String::from_utf8_lossy(body));
+            crate::testserver::Reply::new(status, reply)
+        }))
     }
 
     fn form(body: &str) -> std::collections::HashMap<String, String> {
@@ -619,6 +573,7 @@ mod tests {
             token: format!("{base}/token"),
             channels: format!("{base}/channels"),
             revoke: format!("{base}/revoke"),
+            upload: format!("{base}/upload"),
         }
     }
 

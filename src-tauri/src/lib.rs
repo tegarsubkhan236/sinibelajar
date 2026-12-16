@@ -13,7 +13,10 @@ mod scenes;
 mod secrets;
 mod settings;
 mod store;
+#[cfg(test)]
+mod testserver;
 mod tts;
+mod upload;
 mod youtube;
 
 use commands::AppState;
@@ -51,6 +54,7 @@ pub fn run() {
             commands::check_tools,
             commands::list_voices,
             commands::save_caption,
+            commands::save_upload_options,
             commands::get_youtube_status,
             commands::save_youtube_client,
             commands::connect_youtube,

@@ -13,6 +13,7 @@ import {
 import type { Go, StartJob } from "../App";
 import { CaptionEditor } from "../components/CaptionEditor";
 import { StepCard } from "../components/StepCard";
+import { UploadPanel } from "../components/UploadPanel";
 
 const COPY: Record<Step, { title: string; hint: string; run: string; rerun: string }> = {
   narration: {
@@ -44,6 +45,12 @@ const COPY: Record<Step, { title: string; hint: string; run: string; rerun: stri
     hint: "Judul, deskripsi, dan hashtag untuk memposting video, dibuat dari narasi. Pilih satu gaya, lalu edit bila perlu.",
     run: "Buat caption",
     rerun: "Buat ulang caption",
+  },
+  upload: {
+    title: "Unggah ke YouTube",
+    hint: "Video akhir dan caption yang dipilih diunggah ke channel yang terhubung di Pengaturan.",
+    run: "Unggah",
+    rerun: "Unggah lagi",
   },
 };
 
@@ -92,6 +99,13 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
 
   async function run(step: Step) {
     setError(null);
+    if (
+      step === "upload" &&
+      view?.youtube_video &&
+      !window.confirm("Video ini sudah pernah diunggah. Mengunggah lagi membuat video baru di channel. Lanjutkan?")
+    ) {
+      return;
+    }
     try {
       await startJob(ws, id, step, step === "narration" ? prompt : null);
     } catch (e) {
@@ -183,6 +197,15 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                   caption={view.caption}
                   onSave={async (file) => {
                     await api.saveCaption(ws, id, file);
+                  }}
+                />
+              )}
+              {step === "upload" && unlocked && (
+                <UploadPanel
+                  options={view.upload_options}
+                  uploaded={view.youtube_video}
+                  onSave={async (options) => {
+                    await api.saveUploadOptions(ws, id, options);
                   }}
                 />
               )}

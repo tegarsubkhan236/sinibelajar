@@ -43,6 +43,7 @@ pub enum Step {
     Video,
     Combine,
     Caption,
+    Upload,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -68,6 +69,8 @@ pub struct Steps {
     pub combine: StepState,
     #[serde(default)]
     pub caption: StepState,
+    #[serde(default)]
+    pub upload: StepState,
 }
 
 impl Steps {
@@ -78,6 +81,7 @@ impl Steps {
             Step::Video => &self.video,
             Step::Combine => &self.combine,
             Step::Caption => &self.caption,
+            Step::Upload => &self.upload,
         }
     }
 
@@ -88,6 +92,7 @@ impl Steps {
             Step::Video => &mut self.video,
             Step::Combine => &mut self.combine,
             Step::Caption => &mut self.caption,
+            Step::Upload => &mut self.upload,
         }
     }
 }

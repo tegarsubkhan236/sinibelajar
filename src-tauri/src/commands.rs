@@ -7,6 +7,7 @@ use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
 use crate::settings::{self, Settings};
 use crate::store::Store;
+use crate::upload::{self, UploadOptions, Uploaded};
 use crate::youtube::{self, Channel, Client, Endpoints};
 use crate::{combine, fish, pipeline, scenes, secrets, tts};
 use serde::Serialize;
@@ -32,6 +33,10 @@ pub struct ProjectView {
     /// Same, for `final.mp4`.
     pub final_version: Option<u64>,
     pub caption: Option<CaptionFile>,
+    /// The user's choices for the next upload (private unless they chose otherwise).
+    pub upload_options: UploadOptions,
+    /// The last video uploaded to YouTube, if any.
+    pub youtube_video: Option<Uploaded>,
 }
 
 #[derive(Debug, Serialize)]
@@ -80,6 +85,8 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
         video_version: file_version(&dir.join("video.mp4")),
         final_version: file_version(&dir.join(combine::FINAL_FILE)),
         caption: Store::read_json::<CaptionFile>(&dir.join(caption::FILE)).ok(),
+        upload_options: upload::load_options_or_default(&dir),
+        youtube_video: upload::load_result(&dir),
     })
 }
 
@@ -123,7 +130,7 @@ pub fn finish_step(
 fn is_implemented(step: Step) -> bool {
     matches!(
         step,
-        Step::Narration | Step::Audio | Step::Video | Step::Combine | Step::Caption
+        Step::Narration | Step::Audio | Step::Video | Step::Combine | Step::Caption | Step::Upload
     )
 }
 
@@ -137,6 +144,17 @@ pub async fn list_voices(
     tauri::async_runtime::spawn_blocking(move || fish::list_voices(&query, &language, page))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Saves the choices for the next upload.
+#[tauri::command]
+pub fn save_upload_options(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+    options: UploadOptions,
+) -> Result<UploadOptions, String> {
+    upload::save_options(&state.store, &workspace, &project, options)
 }
 
 /// Saves the user's edits to the caption options.
@@ -265,6 +283,7 @@ pub fn run_step(
             ),
             Step::Combine => combine::run(&state.store, &workspace, &project, &ctx),
             Step::Caption => caption::run(&state.store, &workspace, &project, &ctx, model),
+            Step::Upload => upload::run(&state.store, &workspace, &project, &ctx),
         };
 
         let outcome = finish_step(&state.store, &workspace, &project, step, result);

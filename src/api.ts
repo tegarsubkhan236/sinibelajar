@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Aspect = "16:9" | "9:16" | "1:1";
-export type Step = "narration" | "audio" | "video" | "combine" | "caption";
+export type Step = "narration" | "audio" | "video" | "combine" | "caption" | "upload";
 export type StepStatus = "empty" | "done" | "stale";
 
 export interface Workspace {
@@ -48,6 +48,26 @@ export interface ProjectView {
   video_version: number | null;
   final_version: number | null;
   caption: CaptionFile | null;
+  upload_options: UploadOptions;
+  youtube_video: Uploaded | null;
+}
+
+export type Privacy = "private" | "unlisted" | "public";
+
+export interface UploadOptions {
+  privacy: Privacy;
+  /** UTC time like 2026-12-20T10:00:00Z; the video stays private until then. */
+  publish_at: string | null;
+  synthetic: boolean;
+}
+
+export interface Uploaded {
+  video_id: string;
+  url: string;
+  title: string;
+  privacy: Privacy;
+  publish_at: string | null;
+  uploaded_at: string;
 }
 
 export interface Settings {
@@ -119,10 +139,10 @@ export interface VoicePage {
   has_more: boolean;
 }
 
-export const STEPS: Step[] = ["narration", "audio", "video", "combine", "caption"];
+export const STEPS: Step[] = ["narration", "audio", "video", "combine", "caption", "upload"];
 
 /** Steps that the backend can run so far. Grows as each step is built. */
-export const IMPLEMENTED: Step[] = ["narration", "audio", "video", "combine", "caption"];
+export const IMPLEMENTED: Step[] = ["narration", "audio", "video", "combine", "caption", "upload"];
 
 export const api = {
   getYoutubeStatus: () => invoke<YoutubeStatus>("get_youtube_status"),
@@ -130,6 +150,8 @@ export const api = {
     invoke<YoutubeStatus>("save_youtube_client", { clientId, clientSecret }),
   connectYoutube: () => invoke<YoutubeChannel>("connect_youtube"),
   disconnectYoutube: () => invoke<YoutubeStatus>("disconnect_youtube"),
+  saveUploadOptions: (workspace: string, project: string, options: UploadOptions) =>
+    invoke<UploadOptions>("save_upload_options", { workspace, project, options }),
   saveCaption: (workspace: string, project: string, caption: CaptionFile) =>
     invoke<CaptionFile>("save_caption", { workspace, project, caption }),
   listVoices: (query: string, language: string, page: number) =>

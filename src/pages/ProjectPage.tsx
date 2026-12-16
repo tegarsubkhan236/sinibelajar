@@ -17,7 +17,7 @@ import { LemoConfirm } from "../components/LemoConfirm";
 import { StepCard } from "../components/StepCard";
 import { Stepper } from "../components/Stepper";
 import { UploadPanel } from "../components/UploadPanel";
-import { initialStep, pipelineCells } from "../lib/pipeline";
+import { formatDuration, initialStep, pipelineCells, previewFile } from "../lib/pipeline";
 
 const COPY: Record<Step, { title: string; hint: string; run: string; rerun: string }> = {
   narration: {
@@ -221,8 +221,8 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
 
   const { project, scenes } = view;
   const current: Step = sel ?? initialStep(project, runningStep);
-  const previewFile = view.final_version !== null ? "final" : view.video_version !== null ? "video" : null;
-  const previewVersion = previewFile === "final" ? view.final_version : view.video_version;
+  const preview = previewFile(project, { final: view.final_version, video: view.video_version });
+  const previewVersion = preview === "final" ? view.final_version : view.video_version;
   const audioSecs = view.audio.reduce((n, t) => n + t.duration_secs, 0);
   const poster =
     view.thumbnail_version !== null
@@ -337,7 +337,9 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
                 <CaptionEditor
                   caption={view.caption}
                   onSave={async (file) => {
-                    await api.saveCaption(ws, id, file);
+                    const saved = await api.saveCaption(ws, id, file);
+                    // Keep the loaded copy current: the editor is rebuilt when the step is shown again.
+                    setView((v) => (v ? { ...v, caption: saved } : v));
                   }}
                 />
               )}
@@ -348,7 +350,8 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
                   updates={view.upload_updates}
                   onExport={() => api.exportPackage(ws, id)}
                   onSave={async (options) => {
-                    await api.saveUploadOptions(ws, id, options);
+                    const saved = await api.saveUploadOptions(ws, id, options);
+                    setView((v) => (v ? { ...v, upload_options: saved } : v));
                   }}
                 />
               )}
@@ -400,19 +403,25 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
 
         <aside className="card panel preview" aria-label="Pratinjau">
           <h3>Pratinjau</h3>
-          {previewFile ? (
+          {preview ? (
             <video
-              key={`${previewFile}-${previewVersion}`}
+              key={`${preview}-${previewVersion}`}
               className="player"
               poster={poster}
               controls
               preload="metadata"
-              src={`${convertFileSrc(`${view.dir}/${previewFile}.mp4`)}?v=${previewVersion}`}
+              src={`${convertFileSrc(`${view.dir}/${preview}.mp4`)}?v=${previewVersion}`}
             />
           ) : (
             <div className="player player-empty">Video akan tampil di sini</div>
           )}
-          {previewFile === "final" && (
+          {preview === "video" && view.final_version !== null && (
+            <p className="notice">
+              Video gabungan sudah usang; yang tampil adalah video tanpa suara. Gabungkan ulang untuk
+              memperbarui.
+            </p>
+          )}
+          {preview === "final" && (
             <button
               type="button"
               className="btn btn-quiet"
@@ -437,7 +446,7 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
             <dt>Suara</dt>
             <dd>
               {view.audio.length > 0
-                ? `${view.audio.length} file, ${Math.floor(audioSecs / 60)}:${String(Math.round(audioSecs % 60)).padStart(2, "0")}`
+                ? `${view.audio.length} file, ${formatDuration(audioSecs)}`
                 : "Belum ada"}
             </dd>
             <dt>Adegan</dt>

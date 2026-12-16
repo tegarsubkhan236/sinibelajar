@@ -102,3 +102,28 @@ test("langkah awal", () => {
   assert.equal(initialStep(proj(["done", "done"]), null), "video");
   assert.equal(initialStep(proj(done(6)), null), "upload");
 });
+
+import { formatDuration, previewFile } from "./pipeline.ts";
+
+test("pratinjau memakai video hasil gabung hanya bila gabung selesai", () => {
+  const v = { final: 1, video: 1 };
+  assert.equal(previewFile(proj(done(4)), v), "final");
+});
+
+test("pratinjau kembali ke video bila gabung kedaluwarsa", () => {
+  const v = { final: 1, video: 2 };
+  assert.equal(previewFile(proj(["done", "done", "done", "stale"]), v), "video");
+  assert.equal(previewFile(proj(["done", "done", "done", "empty"]), v), "video");
+});
+
+test("pratinjau: hanya satu berkas ada, atau tidak ada", () => {
+  assert.equal(previewFile(proj(["done", "done", "done", "stale"]), { final: 1, video: null }), "final");
+  assert.equal(previewFile(proj(["done"]), { final: null, video: 3 }), "video");
+  assert.equal(previewFile(proj([]), { final: null, video: null }), null);
+});
+
+test("durasi m:ss membulatkan total dulu", () => {
+  assert.equal(formatDuration(119.6), "2:00");
+  assert.equal(formatDuration(72), "1:12");
+  assert.equal(formatDuration(5.2), "0:05");
+});

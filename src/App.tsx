@@ -43,6 +43,8 @@ function App({ initialView }: { initialView?: View }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [projectName, setProjectName] = useState<string | null>(null);
+  // Bumped when a workspace is saved, so the sidebar and breadcrumb show the new name.
+  const [wsRev, setWsRev] = useState(0);
 
   useEffect(() => {
     const unlisten = [
@@ -65,7 +67,7 @@ function App({ initialView }: { initialView?: View }) {
   const viewKey = JSON.stringify(view);
   useEffect(() => {
     api.listWorkspaces().then(setWorkspaces, () => undefined);
-  }, [viewKey, tick]);
+  }, [viewKey, tick, wsRev]);
 
   const projectView = view.page === "project" ? view : null;
   useEffect(() => {
@@ -121,7 +123,7 @@ function App({ initialView }: { initialView?: View }) {
         <main className="page">
           {view.page === "library" && <Library go={setView} job={job} tick={tick} />}
           {view.page === "channel" && <ChannelPage go={setView} />}
-          {view.page === "workspace" && <WorkspacePage key={view.ws} ws={view.ws} go={setView} />}
+          {view.page === "workspace" && <WorkspacePage key={view.ws} ws={view.ws} go={setView} onSaved={() => setWsRev((n) => n + 1)} />}
           {view.page === "project" && (
             <ProjectPage
               key={view.project}

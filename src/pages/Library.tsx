@@ -159,7 +159,7 @@ export function Library({ go, job, tick }: { go: Go; job: JobProgress | null; ti
               Belum ada project. Buka sebuah workspace dari menu kiri, lalu buat project di sana.
             </p>
           ) : (
-            <table className="table">
+            <table className="table table-projects">
               <thead>
                 <tr>
                   <th>Project</th>

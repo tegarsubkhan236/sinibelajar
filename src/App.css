@@ -818,13 +818,6 @@ textarea {
   table-layout: auto;
 }
 
-.channel-table th:nth-child(3),
-.channel-table td:nth-child(3),
-.channel-table th:nth-child(4),
-.channel-table td:nth-child(4) {
-  width: auto;
-}
-
 .channel-table td {
   vertical-align: top;
 }
@@ -1138,13 +1131,13 @@ button.link {
   color: var(--ink-soft);
 }
 
-.table th:nth-child(3),
-.table td:nth-child(3) {
+.table-projects th:nth-child(3),
+.table-projects td:nth-child(3) {
   width: 130px;
 }
 
-.table th:nth-child(4),
-.table td:nth-child(4) {
+.table-projects th:nth-child(4),
+.table-projects td:nth-child(4) {
   width: 170px;
 }
 
@@ -1374,41 +1367,39 @@ button.link {
 }
 
 .table-compact {
-  table-layout: auto;
+  table-layout: fixed;
 }
 
 .table-compact td {
   padding: 10px 16px;
-}
-
-.table-compact .cell-name {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  border-bottom: 0;
-  white-space: normal;
-}
-
-.table-compact tr {
-  border-bottom: 1px solid var(--line);
-}
-
-.table-compact tr:last-child {
-  border-bottom: 0;
+  overflow: hidden;
 }
 
 .table-compact .cell-name .link {
   display: block;
-  max-width: 260px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.table-compact .cell-status,
-.table-compact .cell-act {
-  width: 1%;
+.table-compact .cell-name .dots,
+.table-compact .cell-name small {
+  margin-top: 5px;
+}
+
+.table-compact .cell-name small {
+  display: block;
+}
+
+.table-compact .cell-status {
+  width: 160px;
   white-space: nowrap;
+}
+
+.table-compact .cell-act {
+  width: 84px;
+  text-align: right;
 }
 
 @media (max-width: 1100px) {
@@ -1470,4 +1461,9 @@ button.link {
 
 .learning {
   margin: 0 0 14px;
+}
+
+.page-head .btn {
+  flex: none;
+  white-space: nowrap;
 }

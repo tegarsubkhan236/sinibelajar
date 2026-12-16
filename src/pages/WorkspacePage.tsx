@@ -30,7 +30,7 @@ const OLD_DEFAULT_VISUAL_RULES =
   "Gaya datar dan bersih, latar terang, warna solid, teks besar yang mudah dibaca, " +
   "diagram sederhana tanpa banyak hiasan.";
 
-export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
+export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved: () => void }) {
   const [saved, setSaved] = useState<Workspace | null>(null);
   const [draft, setDraft] = useState<Workspace | null>(null);
   const [projects, setProjects] = useState<Project[] | null>(null);
@@ -79,6 +79,7 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
       const next = await api.saveWorkspace({ ...draft, name: draft.name.trim() });
       setSaved(next);
       setDraft(next);
+      onSaved();
       setSavedNote(true);
       setTimeout(() => setSavedNote(false), 2500);
     } catch (e) {

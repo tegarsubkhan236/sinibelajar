@@ -66,3 +66,22 @@ export const STEP_TITLES: Record<Step, string> = {
   caption: "Caption",
   upload: "Unggah",
 };
+
+/**
+ * Which mp4 the preview plays. The combined video only counts while the combine step is done:
+ * after the video is made again `final.mp4` is the old cut.
+ */
+export function previewFile(
+  p: Project,
+  versions: { final: number | null; video: number | null },
+): "final" | "video" | null {
+  if (p.steps.combine.status === "done" && versions.final !== null) return "final";
+  if (versions.video !== null) return "video";
+  return versions.final !== null ? "final" : null;
+}
+
+/** m:ss, rounding the whole length first so 119.6 s reads 2:00, never 1:60. */
+export function formatDuration(secs: number): string {
+  const t = Math.round(secs);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+}

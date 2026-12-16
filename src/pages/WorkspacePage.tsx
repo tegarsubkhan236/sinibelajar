@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   api,
   errorText,
-  STEPS,
   type Aspect,
   type LemoStatus,
   type Project,
@@ -12,6 +11,8 @@ import type { Go } from "../App";
 import { LemoPicker } from "../components/LemoPicker";
 import { LEMO_COST_NOTE } from "../components/LemoSetup";
 import { StylePicker } from "../components/StylePicker";
+import { PipelineDots, StatusPill } from "../components/ui";
+import { pipelineCells, projectStatus, stepsDone } from "../lib/pipeline";
 import { VoicePicker } from "../components/VoicePicker";
 
 const ASPECTS: { value: Aspect; label: string }[] = [
@@ -28,10 +29,6 @@ const ASPECTS: { value: Aspect; label: string }[] = [
 const OLD_DEFAULT_VISUAL_RULES =
   "Gaya datar dan bersih, latar terang, warna solid, teks besar yang mudah dibaca, " +
   "diagram sederhana tanpa banyak hiasan.";
-
-function doneCount(p: Project): number {
-  return STEPS.filter((s) => p.steps[s].status === "done").length;
-}
 
 export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
   const [saved, setSaved] = useState<Workspace | null>(null);
@@ -137,11 +134,6 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
 
   return (
     <>
-      <nav className="crumbs" aria-label="Lokasi">
-        <button className="crumb" onClick={() => go({ page: "library" })}>
-          Semua workspace
-        </button>
-      </nav>
       <div className="page-head">
         <h1>{saved?.name ?? "Workspace"}</h1>
         <button className="btn btn-quiet" onClick={() => void removeWorkspace()}>
@@ -155,6 +147,8 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
         </p>
       )}
 
+      <div className="ws-grid">
+      <div className="card pad ws-rules">
       {draft && (
         <form
           className="rules"
@@ -293,10 +287,12 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
           </div>
         </form>
       )}
+      </div>
 
-      <h2 className="section-title">Project</h2>
+      <aside className="card ws-projects">
+      <div className="card-head">Project</div>
       <form
-        className="inline-form"
+        className="inline-form pad"
         onSubmit={(e) => {
           e.preventDefault();
           void addProject();
@@ -317,21 +313,42 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
       </form>
 
       {projects && projects.length === 0 && (
-        <p className="empty">Belum ada project. Beri nama di atas, lalu tulis prompt narasinya.</p>
+        <p className="pad muted">Belum ada project. Beri nama di atas, lalu tulis prompt narasinya.</p>
       )}
-      <ul className="rows">
-        {projects?.map((p) => (
-          <li key={p.id} className="row">
-            <button className="row-main" onClick={() => go({ page: "project", ws, project: p.id })}>
-              <span className="row-title">{p.name}</span>
-              <span className="row-meta">{doneCount(p)} dari 4 langkah selesai</span>
-            </button>
-            <button className="btn btn-quiet" onClick={() => void removeProject(p)}>
-              Hapus
-            </button>
-          </li>
-        ))}
-      </ul>
+      {projects && projects.length > 0 && (
+        <table className="table table-compact">
+          <tbody>
+            {projects.map((p) => {
+              const status = projectStatus(p, null);
+              return (
+                <tr key={p.id}>
+                  <td className="cell-name">
+                    <button
+                      className="link"
+                      title={p.name}
+                      onClick={() => go({ page: "project", ws, project: p.id })}
+                    >
+                      {p.name}
+                    </button>
+                    <PipelineDots cells={pipelineCells(p, null)} />
+                    <small className="muted">{stepsDone(p)} dari 6 langkah selesai</small>
+                  </td>
+                  <td className="cell-status">
+                    <StatusPill tone={status.tone}>{status.label}</StatusPill>
+                  </td>
+                  <td className="cell-act">
+                    <button className="btn btn-quiet" onClick={() => void removeProject(p)}>
+                      Hapus
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      </aside>
+      </div>
     </>
   );
 }

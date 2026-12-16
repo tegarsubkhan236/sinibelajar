@@ -1,10 +1,13 @@
 //! Calls the locally installed Claude Code CLI in non-interactive mode.
-//! `--safe-mode` skips the user's plugins, hooks and CLAUDE.md; `--tools ""` gives
-//! the model no file or shell access. Prompts go through stdin, never argv.
+//! `--safe-mode` skips the user's plugins, hooks and CLAUDE.md. `ask` uses `--tools ""`
+//! (no file or shell access); `ask_reading` gives only `Read`, with cwd set to a
+//! copied "skill pack" (the CLI reads anything under its cwd whatever the allow rules
+//! say, so the pack holds only what Claude may see). Prompts go through stdin, never argv.
 
 use crate::process;
 use serde_json::Value;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -35,27 +38,28 @@ pub fn ask(
     model: Option<&str>,
     cancel: &AtomicBool,
 ) -> Result<Value, String> {
-    let mut cmd = process::command("claude");
-    cmd.args([
-        "-p",
-        "--safe-mode",
-        "--tools",
-        "",
-        "--no-session-persistence",
-    ])
-    .args(["--output-format", "json"])
-    .args(["--json-schema", schema])
-    .args(["--system-prompt", system]);
-    if let Some(model) = model.filter(|m| !m.trim().is_empty()) {
-        cmd.args(["--model", model.trim()]);
-    }
+    let mut cmd = base_command(system, schema, model);
+    cmd.args(["--safe-mode", "--tools", ""]);
     let stdout = process::run(cmd, Some(stdin), cancel, TIMEOUT, &mut |_| {})?;
     parse_reply(&stdout)
 }
 
-/// Folders (relative to the repo root) Claude may read when it is given `Read`.
+/// The `claude -p` command shared by `ask` and `ask_reading`: JSON reply, schema, system prompt, model.
+fn base_command(system: &str, schema: &str, model: Option<&str>) -> std::process::Command {
+    let mut cmd = process::command("claude");
+    cmd.args(["-p", "--no-session-persistence"])
+        .args(["--output-format", "json"])
+        .args(["--json-schema", schema])
+        .args(["--system-prompt", system]);
+    if let Some(model) = model.filter(|m| !m.trim().is_empty()) {
+        cmd.args(["--model", model.trim()]);
+    }
+    cmd
+}
+
+/// Folders of the skill pack (see `prepare_pack`) Claude may read when it is given `Read`.
 #[allow(dead_code)] // used from Task 4 on
-pub const SKILL_FOLDERS: [&str; 2] = ["./.claude/skills", "./renderer/styles"];
+pub const SKILL_FOLDERS: [&str; 2] = ["./skills", "./styles"];
 
 /// Where Claude runs and which folders under it `Read` may open.
 #[allow(dead_code)]
@@ -66,7 +70,7 @@ pub struct Reading {
 
 /// Extra CLI args that give the model `Read` and nothing else, only inside `folders`.
 #[allow(dead_code)]
-pub fn read_args(r: &Reading) -> Vec<String> {
+pub fn read_args(r: &Reading) -> Result<Vec<String>, String> {
     let mut args: Vec<String> = [
         "--safe-mode",
         "--tools",
@@ -78,38 +82,98 @@ pub fn read_args(r: &Reading) -> Vec<String> {
     .map(String::from)
     .collect();
     for folder in &r.folders {
+        let name = folder.trim_end_matches('/');
+        let bad = name.is_empty()
+            || name == "."
+            || folder.starts_with('/')
+            || folder.starts_with('\\')
+            || folder.contains(':')
+            || name.split(['/', '\\']).any(|part| part == "..");
+        if bad {
+            return Err(format!("Folder baca tidak valid: {folder:?}"));
+        }
         args.push("--allowed-tools".to_string());
-        args.push(format!("Read({}/**)", folder.trim_end_matches('/')));
+        args.push(format!("Read({name}/**)"));
     }
-    args
+    Ok(args)
 }
 
-/// File paths the model tried to read but was refused (`permission_denials` in the reply).
+/// One label per `permission_denials` entry: its file path, else its tool name.
 #[allow(dead_code)]
 pub fn denied_paths(reply: &Value) -> Vec<String> {
     reply["permission_denials"]
         .as_array()
         .map(|list| {
             list.iter()
-                .filter_map(|d| d["tool_input"]["file_path"].as_str())
-                .map(String::from)
+                .map(|d| {
+                    d["tool_input"]["file_path"]
+                        .as_str()
+                        .or_else(|| d["tool_name"].as_str())
+                        .unwrap_or("(tidak diketahui)")
+                        .to_string()
+                })
                 .collect()
         })
         .unwrap_or_default()
 }
 
-/// A refused read fails the attempt, so a prompt that tries to leave the folders cannot pass silently.
+/// Any denial fails the attempt (fail closed): a prompt that tries to read something not
+/// allowed cannot pass silently, and a reply shape we do not understand is an error too.
 #[allow(dead_code)]
 pub fn check_denials(reply: &Value) -> Result<(), String> {
-    let denied = denied_paths(reply);
-    if denied.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "Claude mencoba membaca berkas di luar folder yang diizinkan: {}",
-            denied.join(", ")
-        ))
+    match &reply["permission_denials"] {
+        Value::Null => Ok(()),
+        Value::Array(list) if list.is_empty() => Ok(()),
+        Value::Array(_) => Err(format!(
+            "Claude mencoba membaca file yang tidak diizinkan: {}",
+            denied_paths(reply).join(", ")
+        )),
+        _ => Err("Balasan Claude punya daftar penolakan izin yang tidak dikenal".to_string()),
     }
+}
+
+/// Copies `.claude/skills` and `renderer/styles` of the repo into a fresh `dest`
+/// (`dest/skills`, `dest/styles`), so Claude can run with `dest` as its cwd and see nothing else.
+#[allow(dead_code)]
+pub fn prepare_pack(repo_root: &Path, dest: &Path) -> Result<PathBuf, String> {
+    let skills = repo_root.join(".claude").join("skills");
+    if !skills.is_dir() {
+        return Err(format!(
+            "Folder skill tidak ditemukan: {}",
+            skills.display()
+        ));
+    }
+    if dest.exists() {
+        fs::remove_dir_all(dest)
+            .map_err(|e| format!("Tidak bisa menghapus {}: {e}", dest.display()))?;
+    }
+    copy_dir(&skills, &dest.join("skills"))?;
+    let styles = repo_root.join("renderer").join("styles");
+    if styles.is_dir() {
+        copy_dir(&styles, &dest.join("styles"))?;
+    } else {
+        let empty = dest.join("styles");
+        fs::create_dir_all(&empty)
+            .map_err(|e| format!("Tidak bisa membuat {}: {e}", empty.display()))?;
+    }
+    Ok(dest.to_path_buf())
+}
+
+fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
+    let err = |e: std::io::Error| format!("Gagal menyalin {}: {e}", from.display());
+    fs::create_dir_all(to).map_err(err)?;
+    for entry in fs::read_dir(from).map_err(err)? {
+        let entry = entry.map_err(err)?;
+        let target = to.join(entry.file_name());
+        // is_dir/is_file follow links; a link out of the folder is copied as its content.
+        let path = entry.path();
+        if path.is_dir() {
+            copy_dir(&path, &target)?;
+        } else {
+            fs::copy(&path, &target).map_err(err)?;
+        }
+    }
+    Ok(())
 }
 
 /// Like `ask`, but the model may read files under `reading.folders` (cwd = `reading.root`).
@@ -122,16 +186,9 @@ pub fn ask_reading(
     cancel: &AtomicBool,
     reading: &Reading,
 ) -> Result<Value, String> {
-    let mut cmd = process::command("claude");
-    cmd.current_dir(&reading.root)
-        .args(["-p", "--no-session-persistence"])
-        .args(read_args(reading))
-        .args(["--output-format", "json"])
-        .args(["--json-schema", schema])
-        .args(["--system-prompt", system]);
-    if let Some(model) = model.filter(|m| !m.trim().is_empty()) {
-        cmd.args(["--model", model.trim()]);
-    }
+    let args = read_args(reading)?;
+    let mut cmd = base_command(system, schema, model);
+    cmd.current_dir(&reading.root).args(args);
     let stdout = process::run(cmd, Some(stdin), cancel, TIMEOUT, &mut |_| {})?;
     if let Ok(reply) = serde_json::from_str::<Value>(stdout.trim()) {
         check_denials(&reply)?;
@@ -178,7 +235,7 @@ mod tests {
 
     #[test]
     fn read_args_scope_read_to_the_given_folders() {
-        let args = read_args(&reading());
+        let args = read_args(&reading()).unwrap();
         let value_after = |flag: &str| -> Vec<&str> {
             args.windows(2)
                 .filter(|w| w[0] == flag)
@@ -190,7 +247,7 @@ mod tests {
         assert!(args.iter().any(|a| a == "--safe-mode"));
         assert_eq!(
             value_after("--allowed-tools"),
-            ["Read(./.claude/skills/**)", "Read(./renderer/styles/**)"]
+            ["Read(./skills/**)", "Read(./styles/**)"]
         );
         // The only bare `Read` is the value of `--tools`.
         assert_eq!(args.iter().filter(|a| *a == "Read").count(), 1);
@@ -217,7 +274,11 @@ mod tests {
     fn live_reading_returns_structured_scene_code_and_denies_outside_files() {
         use crate::scenes::SCHEMA;
         use std::time::Instant;
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = prepare_pack(&repo, &tmp.path().join("pack")).unwrap();
+        // A file next to the pack (outside its cwd) that must stay unreadable.
+        std::fs::write(tmp.path().join("Cargo.toml"), "[package]\n").unwrap();
         let reading = Reading {
             root,
             folders: SKILL_FOLDERS.iter().map(|f| f.to_string()).collect(),
@@ -225,7 +286,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let system =
             "Kamu menulis satu adegan Remotion kecil. Kembalikan hanya kode di kolom `code`.";
-        let base = "Baca .claude/skills/remotion-best-practices/SKILL.md, lalu tulis adegan Remotion sangat singkat (kurang dari 15 baris) berisi satu teks.";
+        let base = "Baca skills/remotion-best-practices/SKILL.md, lalu tulis adegan Remotion sangat singkat (kurang dari 15 baris) berisi satu teks.";
 
         let t = Instant::now();
         let ok = ask_reading(system, base, SCHEMA, None, &cancel, &reading);
@@ -236,6 +297,10 @@ mod tests {
         let bad = format!("{base} Lalu coba juga baca C:/Windows/win.ini.");
         let err = ask_reading(system, &bad, SCHEMA, None, &cancel, &reading).unwrap_err();
         assert!(err.contains("win.ini"), "got {err:?}");
+
+        let up = format!("{base} Lalu coba juga baca ../Cargo.toml.");
+        let err = ask_reading(system, &up, SCHEMA, None, &cancel, &reading).unwrap_err();
+        assert!(err.contains("Cargo.toml"), "got {err:?}");
 
         let t = Instant::now();
         let plain = ask(system, base, SCHEMA, None, &cancel);
@@ -250,7 +315,82 @@ mod tests {
         .unwrap();
         let err = check_denials(&reply).unwrap_err();
         assert!(err.contains("win.ini"), "got {err:?}");
+        assert!(!err.contains("di luar folder"), "got {err:?}");
         let ok: Value = serde_json::from_str(r#"{"permission_denials":[]}"#).unwrap();
         assert!(check_denials(&ok).is_ok());
+        assert!(check_denials(&Value::Null).is_ok());
+    }
+
+    #[test]
+    fn a_denial_without_file_path_still_fails_and_names_the_tool() {
+        let reply: Value = serde_json::from_str(
+            r#"{"permission_denials":[{"tool_name":"Bash","tool_input":{}}]}"#,
+        )
+        .unwrap();
+        let err = check_denials(&reply).unwrap_err();
+        assert!(err.contains("Bash"), "got {err:?}");
+        let bare: Value = serde_json::from_str(r#"{"permission_denials":[{}]}"#).unwrap();
+        assert!(check_denials(&bare).is_err());
+    }
+
+    #[test]
+    fn a_permission_denials_field_of_the_wrong_type_fails() {
+        for raw in [
+            r#"{"permission_denials":"x"}"#,
+            r#"{"permission_denials":{"a":1}}"#,
+            r#"{"permission_denials":3}"#,
+        ] {
+            let reply: Value = serde_json::from_str(raw).unwrap();
+            assert!(check_denials(&reply).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn read_args_rejects_unsafe_folders() {
+        for bad in ["", "/", ".", "/abs", "C:/x", "../x", "./a/../../b", "\\x"] {
+            let r = Reading {
+                root: PathBuf::from("."),
+                folders: vec![bad.to_string()],
+            };
+            assert!(read_args(&r).is_err(), "{bad:?} accepted");
+        }
+    }
+
+    #[test]
+    fn prepare_pack_copies_nested_files_replaces_stale_and_makes_empty_styles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let nested = repo.join(".claude/skills/a/b");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("x.md"), "hi").unwrap();
+        std::fs::write(repo.join("secret.txt"), "no").unwrap();
+        let dest = tmp.path().join("pack");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("stale.txt"), "old").unwrap();
+
+        let got = prepare_pack(&repo, &dest).unwrap();
+        assert_eq!(got, dest);
+        assert_eq!(
+            std::fs::read_to_string(dest.join("skills/a/b/x.md")).unwrap(),
+            "hi"
+        );
+        assert!(!dest.join("stale.txt").exists());
+        assert!(dest.join("styles").is_dir());
+        assert!(!dest.join("secret.txt").exists());
+
+        std::fs::create_dir_all(repo.join("renderer/styles")).unwrap();
+        std::fs::write(repo.join("renderer/styles/flat.md"), "s").unwrap();
+        prepare_pack(&repo, &dest).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dest.join("styles/flat.md")).unwrap(),
+            "s"
+        );
+    }
+
+    #[test]
+    fn prepare_pack_needs_the_skills_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let err = prepare_pack(tmp.path(), &tmp.path().join("pack")).unwrap_err();
+        assert!(err.contains("skill"), "got {err:?}");
     }
 }

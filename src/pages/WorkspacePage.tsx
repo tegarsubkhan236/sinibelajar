@@ -112,6 +112,17 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
     }
   }
 
+  async function removeWorkspace() {
+    const label = saved?.name ?? "ini";
+    if (!window.confirm(`Hapus workspace "${label}" beserta semua project di dalamnya?`)) return;
+    try {
+      await api.deleteWorkspace(ws);
+      go({ page: "library" });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
   function pickStyle(id: string) {
     setDraft((d) => {
       if (!d) return d;
@@ -131,7 +142,12 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
           Semua workspace
         </button>
       </nav>
-      <h1>{saved?.name ?? "Workspace"}</h1>
+      <div className="page-head">
+        <h1>{saved?.name ?? "Workspace"}</h1>
+        <button className="btn btn-quiet" onClick={() => void removeWorkspace()}>
+          Hapus workspace
+        </button>
+      </div>
 
       {error && (
         <p className="step-error" role="alert">

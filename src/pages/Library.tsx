@@ -1,21 +1,59 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, errorText, type Workspace } from "../api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  api,
+  errorText,
+  type ChannelReport,
+  type JobProgress,
+  type Project,
+  type Workspace,
+} from "../api";
 import type { Go } from "../App";
+import { PipelineDots, StatCard, StatusPill } from "../components/ui";
+import { channelTotals, pipelineCells, projectStatus, sortByAttention } from "../lib/pipeline";
 
 const DEFAULT_NARRATION_RULES =
   "Tulis narasi dalam bahasa Indonesia yang santai dan mudah dipahami pelajar SMP. " +
   "Satu ide per adegan, kalimat pendek, istilah sulit langsung dijelaskan. " +
   "Total sekitar dua menit.";
 
-export function Library({ go }: { go: Go }) {
-  const [items, setItems] = useState<Workspace[] | null>(null);
+const nf = new Intl.NumberFormat("id-ID");
+
+interface Loaded {
+  workspaces: Workspace[];
+  projects: { ws: Workspace; project: Project }[];
+  /** null when YouTube could not be reached (offline, not signed in). */
+  channel: ChannelReport | null;
+}
+
+export function Library({ go, job, tick }: { go: Go; job: JobProgress | null; tick: number }) {
+  const [data, setData] = useState<Loaded | null>(null);
+  const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(() => {
-    api.listWorkspaces().then(setItems, (e) => setError(errorText(e)));
+  const load = useCallback(async () => {
+    try {
+      const workspaces = await api.listWorkspaces();
+      const [lists, channel] = await Promise.all([
+        Promise.allSettled(workspaces.map((w) => api.listProjects(w.id))),
+        api.listChannelVideos().then(
+          (r) => r,
+          () => null,
+        ),
+      ]);
+      // A workspace whose project list fails (folder gone) is skipped; the others still show.
+      const projects = workspaces.flatMap((ws, i) => {
+        const r = lists[i];
+        return r.status === "fulfilled" ? r.value.map((project) => ({ ws, project })) : [];
+      });
+      setData({ workspaces, projects, channel });
+    } catch (e) {
+      setError(errorText(e));
+    }
   }, []);
-  useEffect(load, [load]);
+  useEffect(() => {
+    void load();
+  }, [load, tick]);
 
   async function create() {
     const trimmed = name.trim();
@@ -37,49 +75,61 @@ export function Library({ go }: { go: Go }) {
         lemo_style: "",
       });
       setName("");
+      setCreating(false);
       go({ page: "workspace", ws: ws.id });
     } catch (e) {
       setError(errorText(e));
     }
   }
 
-  async function remove(w: Workspace) {
-    if (!window.confirm(`Hapus workspace "${w.name}" beserta semua project di dalamnya?`)) return;
-    try {
-      await api.deleteWorkspace(w.id);
-      load();
-    } catch (e) {
-      setError(errorText(e));
-    }
-  }
+  const rows = useMemo(
+    () =>
+      sortByAttention(
+        (data?.projects ?? []).map(({ ws, project }) => ({
+          ws,
+          project,
+          name: project.name,
+          running: job && job.project === project.id && job.workspace === ws.id ? job.step : null,
+        })),
+      ),
+    [data, job],
+  );
+
+  const totals = data?.channel ? channelTotals(data.channel.rows) : null;
+  const num = (n: number | null | undefined) => (n === null || n === undefined ? "–" : nf.format(n));
 
   return (
     <>
-      <h1>Workspace</h1>
-      <p className="lead">
-        Satu workspace menyimpan aturan prompt yang dipakai semua project di dalamnya.
-      </p>
-
-      <form
-        className="inline-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void create();
-        }}
-      >
-        <label className="sr-only" htmlFor="new-ws">
-          Nama workspace
-        </label>
-        <input
-          id="new-ws"
-          value={name}
-          placeholder="Nama workspace, misalnya IPA SMP"
-          onChange={(e) => setName(e.target.value)}
-        />
-        <button className="btn btn-primary" type="submit" disabled={!name.trim()}>
-          Buat workspace
+      <div className="page-head">
+        <h1>Beranda</h1>
+        <button className="btn btn-primary" onClick={() => setCreating((c) => !c)}>
+          Workspace baru
         </button>
-      </form>
+      </div>
+
+      {creating && (
+        <form
+          className="card pad inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void create();
+          }}
+        >
+          <label className="sr-only" htmlFor="new-ws">
+            Nama workspace
+          </label>
+          <input
+            id="new-ws"
+            autoFocus
+            value={name}
+            placeholder="Nama workspace, misalnya IPA SMP"
+            onChange={(e) => setName(e.target.value)}
+          />
+          <button className="btn btn-primary" type="submit" disabled={!name.trim()}>
+            Buat workspace
+          </button>
+        </form>
+      )}
 
       {error && (
         <p className="step-error" role="alert">
@@ -87,24 +137,72 @@ export function Library({ go }: { go: Go }) {
         </p>
       )}
 
-      {items && items.length === 0 && (
-        <p className="empty">Belum ada workspace. Beri nama di atas, lalu atur aturan prompt-nya.</p>
+      <div className="stat-grid">
+        <StatCard label="Workspace" value={num(data?.workspaces.length ?? 0)} />
+        <StatCard label="Project" value={num(data?.projects.length ?? 0)} />
+        <StatCard label="Video terunggah" value={num(totals?.uploaded)} />
+        <StatCard label="Total views" value={num(totals?.views)} />
+      </div>
+
+      {data && data.workspaces.length === 0 ? (
+        <div className="card pad empty-card">
+          <p>Belum ada workspace. Buat satu untuk mulai.</p>
+          <button className="btn btn-primary" onClick={() => setCreating(true)}>
+            Workspace baru
+          </button>
+        </div>
+      ) : (
+        <div className="card">
+          <div className="card-head">Project</div>
+          {data && rows.length === 0 ? (
+            <p className="pad muted">
+              Belum ada project. Buka sebuah workspace dari menu kiri, lalu buat project di sana.
+            </p>
+          ) : (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Project</th>
+                  <th>Workspace</th>
+                  <th>Pipeline</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const status = projectStatus(r.project, r.running);
+                  const open = () => go({ page: "project", ws: r.ws.id, project: r.project.id });
+                  return (
+                    <tr key={`${r.ws.id}/${r.project.id}`} className="click" onClick={open}>
+                      <td className="cell-name">
+                        <button
+                          className="link"
+                          title={r.project.name}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            open();
+                          }}
+                        >
+                          {r.project.name}
+                        </button>
+                      </td>
+                      <td className="cell-ws" title={r.ws.name}>
+                        {r.ws.name}
+                      </td>
+                      <td>
+                        <PipelineDots cells={pipelineCells(r.project, r.running)} />
+                      </td>
+                      <td>
+                        <StatusPill tone={status.tone}>{status.label}</StatusPill>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
       )}
-      <ul className="rows">
-        {items?.map((w) => (
-          <li key={w.id} className="row">
-            <button className="row-main" onClick={() => go({ page: "workspace", ws: w.id })}>
-              <span className="row-title">{w.name}</span>
-              <span className="row-meta">
-                Bahasa {w.language}, video {w.aspect}
-              </span>
-            </button>
-            <button className="btn btn-quiet" onClick={() => void remove(w)}>
-              Hapus
-            </button>
-          </li>
-        ))}
-      </ul>
     </>
   );
 }

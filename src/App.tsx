@@ -119,7 +119,7 @@ function App({ initialView }: { initialView?: View }) {
       <div className="main">
         <Topbar crumbs={crumbs} job={job} go={setView} />
         <main className="page">
-          {view.page === "library" && <Library go={setView} />}
+          {view.page === "library" && <Library go={setView} job={job} tick={tick} />}
           {view.page === "channel" && <ChannelPage go={setView} />}
           {view.page === "workspace" && <WorkspacePage key={view.ws} ws={view.ws} go={setView} />}
           {view.page === "project" && (

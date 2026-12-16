@@ -1207,3 +1207,193 @@ button.link {
   border: 0;
   cursor: pointer;
 }
+
+/* Dashboard blocks */
+
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.page-head h1 {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.card.pad,
+.pad {
+  padding: 14px 16px;
+}
+
+.card-head {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+
+.card .inline-form {
+  margin-bottom: 14px;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.stat {
+  padding: 12px 16px;
+}
+
+.stat small {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.stat div {
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+
+.empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.table th {
+  text-align: left;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--ink-soft);
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.table td {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.table tr:last-child td {
+  border-bottom: 0;
+}
+
+.table tr.click {
+  cursor: pointer;
+}
+
+.table tr.click:hover td {
+  background: var(--bg);
+}
+
+.table .cell-name,
+.table .cell-ws {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table .cell-name .link {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: none;
+  font-weight: 600;
+  text-align: left;
+}
+
+.table .cell-ws {
+  color: var(--ink-soft);
+}
+
+.table th:nth-child(3),
+.table td:nth-child(3) {
+  width: 130px;
+}
+
+.table th:nth-child(4),
+.table td:nth-child(4) {
+  width: 170px;
+}
+
+.pill {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pill-run {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.pill-fail {
+  background: #fdecea;
+  color: var(--danger);
+}
+
+.pill-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.pill-ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.pill-idle,
+.pill-done {
+  background: #eef0f4;
+  color: var(--ink-soft);
+}
+
+.dots {
+  display: flex;
+  gap: 3px;
+}
+
+.dots i {
+  width: 16px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.dots .dot-done {
+  background: var(--ok);
+}
+
+.dots .dot-run {
+  background: var(--accent);
+}
+
+.dots .dot-stale {
+  background: var(--warn);
+}

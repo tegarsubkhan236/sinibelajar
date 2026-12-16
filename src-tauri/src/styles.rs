@@ -34,6 +34,31 @@ const STYLES: &[Style] = &[
         summary: "Kartun ceria dengan garis tepi tebal, warna cerah, dan gerak lentur.",
     },
     Style {
+        id: "anime",
+        name: "Anime",
+        summary: "Garis tebal dan bayangan dua tingkat, mendekati gaya anime.",
+    },
+    Style {
+        id: "realistic",
+        name: "Realistic (semi-realistis)",
+        summary: "Gradien berlapis dan bayangan lembut, mendekati tampilan realistis tanpa jadi foto.",
+    },
+    Style {
+        id: "stylized-3d",
+        name: "Stylized 3D",
+        summary: "Gradien mengilap dan perspektif CSS, mendekati tampilan 3D bergaya.",
+    },
+    Style {
+        id: "low-poly",
+        name: "Low Poly",
+        summary: "Dunia dari segitiga datar dengan warna berbeda di setiap sisi.",
+    },
+    Style {
+        id: "isometric",
+        name: "Isometric",
+        summary: "Blok miniatur dari sudut tetap 2:1 dengan tiga nada per benda.",
+    },
+    Style {
         id: "whiteboard",
         name: "Whiteboard",
         summary: "Spidol yang menggambar garis demi garis di papan tulis putih.",
@@ -143,6 +168,28 @@ mod tests {
             assert_eq!(fingerprint(&root, style.id).len(), 64);
         }
         assert!(find(DEFAULT_NEW).is_some());
+        let ids: Vec<&str> = all().iter().map(|s| s.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "flat-design",
+                "cartoon",
+                "anime",
+                "realistic",
+                "stylized-3d",
+                "low-poly",
+                "isometric",
+                "whiteboard",
+                "paper-cutout",
+                "pixel-art",
+                "motion-infographic",
+                "notebook",
+                "doodle-line"
+            ]
+        );
+        for id in ["anime", "realistic", "stylized-3d"] {
+            assert!(find(id).unwrap().summary.contains("mendekati"), "{id}");
+        }
     }
 
     #[test]

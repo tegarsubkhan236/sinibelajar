@@ -293,6 +293,13 @@ pub fn run_with(launch: &Launch, req: &Request, ctx: &JobCtx) -> Result<RunRecor
     cmd.args(&launch.pre_args)
         .args(claude_args(req.budget_usd, req.model))
         .current_dir(req.home);
+    // Lemo's own scripts call uv; hand it over when this process's PATH predates its install.
+    if let Some(dir) = crate::lemo::uv_fallback_dir() {
+        cmd.env(
+            "PATH",
+            crate::lemo::path_with(&dir, std::env::var_os("PATH")),
+        );
+    }
 
     let allowed = [film_dir.clone()];
     let mut steps = 0u32;

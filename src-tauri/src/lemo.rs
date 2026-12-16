@@ -128,6 +128,67 @@ pub fn deps_installed(home: &Path) -> bool {
         && home.join(".venv").join(".lemo-core").is_file()
 }
 
+#[cfg(windows)]
+const UV_EXE: &str = "uv.exe";
+#[cfg(not(windows))]
+const UV_EXE: &str = "uv";
+
+/// Where uv usually lands after an install. A program started before the install (an IDE, a
+/// terminal) keeps the old PATH, so the app looks in these places itself.
+fn uv_search_dirs(local_appdata: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(local) = local_appdata {
+        let packages = local.join("Microsoft").join("WinGet").join("Packages");
+        if let Ok(entries) = std::fs::read_dir(&packages) {
+            let mut found: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.to_lowercase().starts_with("astral-sh.uv"))
+                })
+                .collect();
+            found.sort();
+            dirs.extend(found);
+        }
+    }
+    if let Some(home) = home {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".cargo").join("bin"));
+    }
+    dirs
+}
+
+/// The first of `dirs` that holds the uv executable.
+pub fn find_uv_dir_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter().find(|d| d.join(UV_EXE).is_file()).cloned()
+}
+
+/// `Some(dir)` only when `uv` does not answer on this process's PATH but a working copy sits
+/// in a known place. Child processes that need uv get `dir` through [`path_with`].
+pub fn uv_fallback_dir() -> Option<PathBuf> {
+    if process::output_of("uv", "--version").is_some() {
+        return None;
+    }
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from);
+    let dir = find_uv_dir_in(&uv_search_dirs(local.as_deref(), home.as_deref()))?;
+    process::output_of(&dir.join(UV_EXE).to_string_lossy(), "--version").map(|_| dir)
+}
+
+/// `path` (a PATH value) with `dir` in front.
+pub fn path_with(dir: &Path, path: Option<std::ffi::OsString>) -> std::ffi::OsString {
+    let existing = path.unwrap_or_default();
+    let mut parts = vec![dir.to_path_buf()];
+    if !existing.is_empty() {
+        parts.extend(std::env::split_paths(&existing));
+    }
+    std::env::join_paths(parts).unwrap_or(existing)
+}
+
 fn tool(name: &str, ok: bool, hint: &str) -> ToolStatus {
     ToolStatus {
         name: name.to_string(),
@@ -145,6 +206,7 @@ fn tools() -> Vec<ToolStatus> {
         .and_then(|o| ffmpeg_major(&o))
         .is_some_and(|v| v >= 7);
     let python_ok = has("uv", "--version")
+        || uv_fallback_dir().is_some()
         || ["python", "python3"]
             .iter()
             .any(|p| process::output_of(p, "--version").is_some_and(|o| python_at_least_311(&o)));
@@ -331,6 +393,9 @@ pub fn install(home: &Path, ctx: &JobCtx) -> Result<(), String> {
         .env("PLAYWRIGHT_BROWSERS_PATH", slash(home.join(".browsers")))
         .env("UV_CACHE_DIR", slash(home.join(".uvcache")))
         .env("UV_PYTHON_INSTALL_DIR", slash(home.join(".uvpython")));
+    if let Some(dir) = uv_fallback_dir() {
+        cmd.env("PATH", path_with(&dir, std::env::var_os("PATH")));
+    }
     let mut lines = 0u32;
     process::run(cmd, None, &ctx.cancel, timeout, &mut |line| {
         lines += 1;
@@ -500,6 +565,64 @@ pub fn run_video(
 #[allow(clippy::result_large_err)] // fake runs return the same large error as the real one
 mod tests {
     use super::*;
+
+    #[test]
+    fn uv_search_dirs_lists_winget_packages_and_user_bins() {
+        let local = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let packages = local
+            .path()
+            .join("Microsoft")
+            .join("WinGet")
+            .join("Packages");
+        let uv_pkg = packages.join("astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe");
+        std::fs::create_dir_all(&uv_pkg).unwrap();
+        std::fs::create_dir_all(packages.join("Gyan.FFmpeg_x")).unwrap();
+        let dirs = uv_search_dirs(Some(local.path()), Some(home.path()));
+        assert!(dirs.contains(&uv_pkg));
+        assert!(!dirs.iter().any(|d| d.ends_with("Gyan.FFmpeg_x")));
+        assert!(dirs.contains(&home.path().join(".local").join("bin")));
+        assert!(dirs.contains(&home.path().join(".cargo").join("bin")));
+        assert!(uv_search_dirs(None, None).is_empty());
+    }
+
+    #[test]
+    fn find_uv_dir_in_takes_the_first_dir_that_holds_uv() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let c = tempfile::tempdir().unwrap();
+        std::fs::write(b.path().join(UV_EXE), "").unwrap();
+        std::fs::write(c.path().join(UV_EXE), "").unwrap();
+        let dirs = vec![
+            a.path().to_path_buf(),
+            b.path().to_path_buf(),
+            c.path().to_path_buf(),
+        ];
+        assert_eq!(find_uv_dir_in(&dirs), Some(b.path().to_path_buf()));
+        assert_eq!(find_uv_dir_in(&dirs[..1]), None);
+        assert_eq!(find_uv_dir_in(&[]), None);
+    }
+
+    #[test]
+    fn path_with_puts_the_dir_in_front_and_keeps_the_rest() {
+        let dir = PathBuf::from("uvdir");
+        let old = std::env::join_paths(["one", "two"]).unwrap();
+        let joined = path_with(&dir, Some(old));
+        let parts: Vec<PathBuf> = std::env::split_paths(&joined).collect();
+        assert_eq!(
+            parts,
+            vec![
+                PathBuf::from("uvdir"),
+                PathBuf::from("one"),
+                PathBuf::from("two")
+            ]
+        );
+        let only = path_with(&dir, None);
+        assert_eq!(
+            std::env::split_paths(&only).collect::<Vec<_>>(),
+            vec![PathBuf::from("uvdir")]
+        );
+    }
 
     #[test]
     fn node_major_reads_versions() {

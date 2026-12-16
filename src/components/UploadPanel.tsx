@@ -1,4 +1,4 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useState } from "react";
 import { errorText, type Privacy, type Uploaded, type UploadOptions } from "../api";
 
@@ -31,9 +31,11 @@ interface Props {
   options: UploadOptions;
   uploaded: Uploaded | null;
   onSave: (options: UploadOptions) => Promise<void>;
+  /** Copies video and caption into the export folder; returns the video path. */
+  onExport: () => Promise<string>;
 }
 
-export function UploadPanel({ options, uploaded, onSave }: Props) {
+export function UploadPanel({ options, uploaded, onSave, onExport }: Props) {
   const [mode, setMode] = useState<Mode>(options.publish_at ? "schedule" : options.privacy);
   const [when, setWhen] = useState(toLocalInput(options.publish_at));
   const [synthetic, setSynthetic] = useState(options.synthetic);
@@ -139,6 +141,20 @@ export function UploadPanel({ options, uploaded, onSave }: Props) {
           </div>
         </div>
       )}
+      <div className="caption-actions">
+        <button
+          type="button"
+          className="btn btn-quiet"
+          onClick={() =>
+            void onExport()
+              .then((path) => revealItemInDir(path))
+              .catch((e) => setError(errorText(e)))
+          }
+        >
+          Ekspor paket posting
+        </button>
+        <small className="muted">Video dan caption.txt di satu folder, untuk diposting manual atau ke aplikasi lain.</small>
+      </div>
       <p className="hint">
         Memakai caption gaya yang sedang dipilih. Proyek API Google yang belum diaudit bisa dipaksa
         YouTube menjadi Pribadi. Mengunggah lagi membuat video baru, bukan mengganti yang lama.

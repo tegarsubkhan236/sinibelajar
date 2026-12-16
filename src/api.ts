@@ -193,6 +193,8 @@ export const api = {
     invoke<YoutubeStatus>("save_youtube_client", { clientId, clientSecret }),
   connectYoutube: () => invoke<YoutubeChannel>("connect_youtube"),
   disconnectYoutube: () => invoke<YoutubeStatus>("disconnect_youtube"),
+  exportPackage: (workspace: string, project: string) =>
+    invoke<string>("export_package", { workspace, project }),
   getLearning: () => invoke<Learning>("get_learning"),
   listChannelVideos: () => invoke<ChannelReport>("list_channel_videos"),
   refreshChannelVideos: () => invoke<ChannelReport>("refresh_channel_videos"),

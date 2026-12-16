@@ -638,3 +638,14 @@ pub fn get_learning(state: State<'_, AppState>) -> Result<learn::Learning, Strin
         examples,
     })
 }
+
+/// Copies the final video and the chosen caption into the project's export folder and returns
+/// the path of the video there.
+#[tauri::command]
+pub fn export_package(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+) -> Result<String, String> {
+    crate::export::run(&state.store, &workspace, &project).map(|p| p.to_string_lossy().into_owned())
+}

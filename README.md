@@ -42,6 +42,12 @@ Tombol **Channel** di bagian atas menampilkan video yang diunggah dari aplikasi 
 
 Setelah minimal tiga video punya angka (tekan **Segarkan** di halaman Channel), judul dan hook dari tiga video yang paling banyak ditonton ditambahkan ke prompt narasi dan caption sebagai contoh gaya. Halaman Channel menampilkan contoh yang sedang dipakai. Matikan di **Pengaturan** bila tidak diinginkan. Dengan hanya beberapa video, angka tayangan masih banyak dipengaruhi kebetulan, jadi anggap ini petunjuk, bukan aturan.
 
+## Antrean dan ekspor
+
+- **Jalankan semua** di halaman project menjalankan narasi sampai caption berurutan. Antrean berhenti bila ada langkah yang gagal atau dibatalkan. Langkah Unggah tetap Anda tekan sendiri.
+- **Ekspor paket posting** (di kartu Unggah) menyalin video dan `caption.txt` ke folder `export` di project, lalu membukanya. Cocok untuk diposting manual atau ke aplikasi lain.
+- Jadwal tayang ada di pilihan **Jadwalkan** pada langkah Unggah.
+
 ## Menjalankan
 
 ```sh

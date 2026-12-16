@@ -54,6 +54,9 @@ const COPY: Record<Step, { title: string; hint: string; run: string; rerun: stri
   },
 };
 
+/** Steps that "Jalankan semua" goes through. Upload stays a deliberate click. */
+const AUTO: Step[] = ["narration", "audio", "video", "combine", "caption"];
+
 interface Props {
   ws: string;
   id: string;
@@ -70,6 +73,9 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
   const [prompt, setPrompt] = useState("");
   const [error, setError] = useState<string | null>(null);
   const promptLoadedFor = useRef<string | null>(null);
+  const [chain, setChain] = useState(false);
+  const jobRef = useRef(job);
+  jobRef.current = job;
 
   const load = useCallback(async () => {
     try {
@@ -97,19 +103,64 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
 
   const busy = job !== null;
 
-  async function run(step: Step) {
+  // "Jalankan semua": each time the project reloads after a step, start the next one that is
+  // not done. A step that failed (or was cancelled) records its error, which ends the chain.
+  useEffect(() => {
+    if (!chain || !view || jobRef.current) return;
+    const next = AUTO.find((s) => view.project.steps[s].status !== "done");
+    if (!next || view.project.steps[next].error || (next === "narration" && !prompt.trim())) {
+      setChain(false);
+      return;
+    }
+    void run(next).then((ok) => {
+      if (!ok) setChain(false);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, chain]);
+
+  function startChain() {
+    if (!view) return;
+    const next = AUTO.find((s) => view.project.steps[s].status !== "done");
+    if (!next) return;
+    if (next === "narration" && !prompt.trim()) {
+      setError("Tulis prompt dulu");
+      return;
+    }
+    if (
+      view.caption &&
+      view.project.steps.caption.status === "stale" &&
+      !window.confirm(
+        "Caption yang kedaluwarsa akan dibuat ulang dan hasil editan Anda diganti. Lanjutkan?",
+      )
+    ) {
+      return;
+    }
+    setChain(true);
+    void run(next).then((ok) => {
+      if (!ok) setChain(false);
+    });
+  }
+
+  function stopChain() {
+    setChain(false);
+    void api.cancelJob();
+  }
+
+  async function run(step: Step): Promise<boolean> {
     setError(null);
     if (
       step === "upload" &&
       view?.youtube_video &&
       !window.confirm("Video ini sudah pernah diunggah. Mengunggah lagi membuat video baru di channel. Lanjutkan?")
     ) {
-      return;
+      return false;
     }
     try {
       await startJob(ws, id, step, step === "narration" ? prompt : null);
+      return true;
     } catch (e) {
       setError(errorText(e));
+      return false;
     }
   }
 
@@ -141,6 +192,24 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
         <p className="step-error" role="alert">
           {error}
         </p>
+      )}
+
+      {AUTO.some((s) => project.steps[s].status !== "done") && (
+        <div className="chain">
+          {chain ? (
+            <button type="button" className="btn" onClick={stopChain}>
+              Hentikan antrean
+            </button>
+          ) : (
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={startChain}>
+              Jalankan semua
+            </button>
+          )}
+          <small className="muted">
+            Narasi sampai caption berurutan tanpa menunggu. Berhenti bila ada langkah gagal. Unggah
+            tetap Anda tekan sendiri.
+          </small>
+        </div>
       )}
 
       <div className="sheet">
@@ -204,6 +273,7 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                 <UploadPanel
                   options={view.upload_options}
                   uploaded={view.youtube_video}
+                  onExport={() => api.exportPackage(ws, id)}
                   onSave={async (options) => {
                     await api.saveUploadOptions(ws, id, options);
                   }}

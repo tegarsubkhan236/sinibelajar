@@ -2,6 +2,7 @@ mod caption;
 mod claude;
 mod combine;
 mod commands;
+mod export;
 mod fish;
 mod jobs;
 mod learn;
@@ -59,6 +60,7 @@ pub fn run() {
             commands::save_upload_options,
             commands::list_channel_videos,
             commands::get_learning,
+            commands::export_package,
             commands::refresh_channel_videos,
             commands::get_youtube_status,
             commands::save_youtube_client,

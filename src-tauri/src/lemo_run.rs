@@ -759,4 +759,76 @@ if (mode === 'success') {
         assert!(values.windows(2).all(|w| w[0] <= w[1]), "{values:?}");
         assert!(values.iter().all(|v| (0.0..=1.0).contains(v)), "{values:?}");
     }
+
+    /// Real Claude and a real Lemo install: spends credit (capped at $2) and takes minutes.
+    /// Needs Lemo installed from the app's Settings; skips with a message otherwise.
+    /// Run: cargo test lemo_live -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn lemo_live_makes_a_short_film() {
+        let appdata = match std::env::var_os("APPDATA") {
+            Some(a) => PathBuf::from(a),
+            None => return eprintln!("skip: APPDATA is not set"),
+        };
+        let settings = appdata
+            .join("com.tegarsubkhan236.sinibelajar")
+            .join("settings.json");
+        let home = crate::lemo::home(&settings);
+        let status = crate::lemo::status(&home);
+        if !status.ready {
+            return eprintln!("skip: Lemo is not installed and ready (install it in Settings)");
+        }
+
+        let film = "live-test";
+        let film_dir = home.join("films").join(film);
+        let input = film_dir.join("input");
+        std::fs::create_dir_all(&input).unwrap();
+        let tone = input.join("scene-1.mp3");
+        let made = process::command("ffmpeg")
+            .args(["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=6"])
+            .arg(&tone)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "ffmpeg could not make the tone");
+
+        let scenes = [(
+            "scene-1.mp3".to_string(),
+            6.0,
+            "Air menguap dari laut.".to_string(),
+        )];
+        let prompt = crate::lemo_prompt::build(&crate::lemo_prompt::PromptInput {
+            style: "whiteboard",
+            topic: "Siklus air",
+            language: "Indonesia",
+            direction_notes: "",
+            scenes: &scenes,
+            size: (1280, 720),
+            film_name: film,
+        });
+        let req = Request {
+            home: &home,
+            film_name: film,
+            prompt: &prompt,
+            model: None,
+            budget_usd: 2.0,
+            timeout: Duration::from_secs(30 * 60),
+            style: "whiteboard",
+        };
+        let result = run(&req, &quiet());
+        let record = match result {
+            Ok(r) => r,
+            Err((e, r)) => panic!("Lemo run failed: {e} (cost ${:.2})", r.cost_usd),
+        };
+        eprintln!(
+            "cost ${:.2}, {} s, {} turns",
+            record.cost_usd, record.seconds, record.turns
+        );
+
+        let final_mp4 = film_dir.join("final.mp4");
+        assert!(final_mp4.exists(), "final.mp4 was not written");
+        let out = film_dir.join("conformed.mp4");
+        let frames = crate::lemo_conform::expected_frames(&[6.0]);
+        crate::lemo_conform::conform(&final_mp4, &out, (1280, 720), frames, &quiet()).unwrap();
+        assert!(out.exists());
+    }
 }

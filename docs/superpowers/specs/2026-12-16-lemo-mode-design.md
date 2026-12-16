@@ -160,3 +160,9 @@ Each phase can be reviewed and shipped alone; phase 1 and 2 are testable without
 ## Left to the builder
 
 Exact Windows process-tree kill for a Bash-spawned render, stream-json event shapes of the installed CLI (verified in the spike, parse defensively), how to find Git for Windows' `sh` when the app starts from the desktop, the wording of the Indonesian messages, and the visual details of the confirmation dialog.
+
+## Amended during implementation (2026-12-16)
+
+- The environment of the `claude` child process is **not** wiped: `env_clear` breaks Windows tools (ffmpeg, git, sh, node) and the Claude login. Instead the app never places a secret in the environment, the prompt or the film folder, and the Lemo run never calls `secrets.rs`.
+- The outside-path guard covers the paths of `Write` and `Edit` tool calls only. Paths inside Bash commands are not scanned, so the confinement of Bash rests on the prompt, the budget cap and the user's consent, not on the system.
+- Relative `Write`/`Edit` paths are resolved against the library root before the check (stricter than the plan).

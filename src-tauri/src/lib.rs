@@ -7,6 +7,7 @@ mod fish;
 mod jobs;
 mod learn;
 mod lemo;
+mod lemo_conform;
 mod model;
 mod narration;
 mod pipeline;
@@ -60,6 +61,8 @@ pub fn run() {
             commands::save_settings,
             commands::check_tools,
             commands::get_lemo_status,
+            commands::install_lemo,
+            commands::list_lemo_styles,
             commands::list_voices,
             commands::save_caption,
             commands::save_upload_options,

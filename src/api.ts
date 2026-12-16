@@ -31,6 +31,13 @@ export interface LemoStatus {
   home: string;
 }
 
+export interface LemoStyle {
+  slug: string;
+  name: string;
+  name_zh: string;
+  category: string;
+}
+
 export interface StepState {
   status: StepStatus;
   error: string | null;
@@ -274,6 +281,8 @@ export const api = {
     }),
   checkTools: () => invoke<ToolStatus[]>("check_tools"),
   getLemoStatus: () => invoke<LemoStatus>("get_lemo_status"),
+  listLemoStyles: () => invoke<LemoStyle[]>("list_lemo_styles"),
+  installLemo: () => invoke<void>("install_lemo"),
 };
 
 export function onJobProgress(cb: (e: JobProgress) => void): Promise<UnlistenFn> {
@@ -282,6 +291,19 @@ export function onJobProgress(cb: (e: JobProgress) => void): Promise<UnlistenFn>
 
 export function onJobFinished(cb: (e: JobFinished) => void): Promise<UnlistenFn> {
   return listen<JobFinished>("job-finished", (e) => cb(e.payload));
+}
+
+export interface LemoInstallProgress {
+  value: number;
+  message: string;
+}
+
+export function onLemoInstallProgress(cb: (e: LemoInstallProgress) => void): Promise<UnlistenFn> {
+  return listen<LemoInstallProgress>("lemo-install-progress", (e) => cb(e.payload));
+}
+
+export function onLemoInstallFinished(cb: (error: string | null) => void): Promise<UnlistenFn> {
+  return listen<{ error: string | null }>("lemo-install-finished", (e) => cb(e.payload.error));
 }
 
 export function errorText(e: unknown): string {

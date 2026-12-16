@@ -2,11 +2,12 @@
 //! computer can run it. The library is fetched on the user's action and never bundled
 //! (its guides are CC BY-NC). Status checks have no side effects.
 
+use crate::jobs::JobCtx;
 use crate::process::{self, ToolStatus};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-#[allow(dead_code)] // used by the install step (next task)
 pub const LEMO_REPO: &str = "https://github.com/lemomo-ai/lemo-opuscar.git";
 /// The commit this app was tested with; the library is never updated on its own.
 pub const LEMO_COMMIT: &str = "439b98af08b04400f8fd8a8dd19cd773c0c96532";
@@ -192,6 +193,154 @@ pub fn status(home: &Path) -> LemoStatus {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct LemoStyle {
+    pub slug: String,
+    pub name: String,
+    pub name_zh: String,
+    pub category: String,
+}
+
+/// The styles of the installed library, minus those that need an image generator
+/// (Lemo marks them with `"needs": ["image-generation"]`). Sorted by category, then name.
+pub fn list_styles(home: &Path) -> Result<Vec<LemoStyle>, String> {
+    let entries = std::fs::read_dir(home.join("styles"))
+        .map_err(|_| "Lemo belum terpasang. Pasang dulu di Pengaturan.".to_string())?;
+    let mut styles: Vec<LemoStyle> = entries
+        .filter_map(|entry| {
+            let dir = entry.ok()?.path();
+            let json: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(dir.join("style.json")).ok()?)
+                    .ok()?;
+            let needs_images = json["needs"]
+                .as_array()
+                .is_some_and(|n| n.iter().any(|v| v == "image-generation"));
+            if needs_images {
+                return None;
+            }
+            let folder = dir.file_name()?.to_string_lossy().to_string();
+            Some(LemoStyle {
+                slug: json["slug"].as_str().unwrap_or(&folder).to_string(),
+                name: json["en"].as_str()?.to_string(),
+                name_zh: json["cn"].as_str().unwrap_or_default().to_string(),
+                category: json["category_en"].as_str().unwrap_or_default().to_string(),
+            })
+        })
+        .collect();
+    styles.sort_by(|a, b| (&a.category, &a.name).cmp(&(&b.category, &b.name)));
+    Ok(styles)
+}
+
+/// The install writes into `home`, so `home` must be new, empty, or already our checkout.
+pub fn check_install_home(home: &Path) -> Result<(), String> {
+    let parts = home
+        .components()
+        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+        .count();
+    if parts < 2 {
+        return Err(format!("Folder Lemo tidak valid: {}", home.display()));
+    }
+    if !home.exists() {
+        return Ok(());
+    }
+    let empty = std::fs::read_dir(home)
+        .map(|mut d| d.next().is_none())
+        .unwrap_or(false);
+    let ours = home.join(".git").exists()
+        && process::output_of_args(
+            "git",
+            &["-C", &home.to_string_lossy(), "remote", "get-url", "origin"],
+        )
+        .is_some_and(|url| url.trim() == LEMO_REPO);
+    if empty || ours {
+        Ok(())
+    } else {
+        Err(format!(
+            "Folder {} sudah berisi file lain dan bukan folder Lemo. Pindahkan atau hapus dulu.",
+            home.display()
+        ))
+    }
+}
+
+/// `git fetch` of exactly the pinned commit, no history.
+pub fn fetch_args(commit: &str) -> Vec<String> {
+    ["fetch", "--depth", "1", "origin", commit]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Downloads the pinned library into `home` and runs Lemo's own dependency setup there.
+/// Everything stays inside `home` (browser, Python and its cache included).
+pub fn install(home: &Path, ctx: &JobCtx) -> Result<(), String> {
+    check_install_home(home)?;
+    let sh = find_sh().ok_or_else(|| {
+        "`sh` tidak ditemukan. Pasang Git for Windows (git-scm.com) lalu coba lagi.".to_string()
+    })?;
+    std::fs::create_dir_all(home).map_err(|e| format!("Gagal membuat folder Lemo: {e}"))?;
+    let timeout = Duration::from_secs(30 * 60);
+
+    let git = |args: &[String], value: f32, what: &str| -> Result<(), String> {
+        (ctx.progress)(value, what);
+        let mut cmd = process::command("git");
+        cmd.arg("-C").arg(home).args(args);
+        process::run(cmd, None, &ctx.cancel, timeout, &mut |_| {})
+            .map(|_| ())
+            .map_err(|e| format!("{what} gagal: {e}"))
+    };
+    let strings = |parts: &[&str]| parts.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+    if !home.join(".git").exists() {
+        git(&strings(&["init", "-q"]), 0.05, "Menyiapkan folder Lemo")?;
+    }
+    let has_origin = process::output_of_args(
+        "git",
+        &["-C", &home.to_string_lossy(), "remote", "get-url", "origin"],
+    )
+    .is_some_and(|url| !url.is_empty() && !url.contains("fatal") && !url.contains("error"));
+    git(
+        &strings(&[
+            "remote",
+            if has_origin { "set-url" } else { "add" },
+            "origin",
+            LEMO_REPO,
+        ]),
+        0.08,
+        "Menyiapkan folder Lemo",
+    )?;
+    git(&fetch_args(LEMO_COMMIT), 0.1, "Mengunduh Lemo")?;
+    git(
+        &strings(&["checkout", "--force", "FETCH_HEAD"]),
+        0.2,
+        "Membuka Lemo",
+    )?;
+
+    let slash = |p: PathBuf| p.to_string_lossy().replace('\\', "/");
+    let mut cmd = process::command(&sh);
+    cmd.current_dir(home)
+        .args(["plugin/skills/lemo-opuscar/scripts/setup.sh", "deps"])
+        .env("LEMO_OPUSCAR_HOME", slash(home.to_path_buf()))
+        .env("PLAYWRIGHT_BROWSERS_PATH", slash(home.join(".browsers")))
+        .env("UV_CACHE_DIR", slash(home.join(".uvcache")))
+        .env("UV_PYTHON_INSTALL_DIR", slash(home.join(".uvpython")));
+    let mut lines = 0u32;
+    process::run(cmd, None, &ctx.cancel, timeout, &mut |line| {
+        lines += 1;
+        let value = (0.3 + lines as f32 * 0.01).min(0.95);
+        let text: String = line.trim().chars().take(160).collect();
+        if !text.is_empty() {
+            (ctx.progress)(value, &text);
+        }
+    })
+    .map_err(|e| format!("Memasang paket Lemo gagal: {e}"))?;
+
+    if library_state_with(home, LEMO_COMMIT) != LibraryState::Ready || !deps_installed(home) {
+        return Err("Pemasangan selesai, tetapi Lemo belum siap dipakai.".to_string());
+    }
+    (ctx.progress)(1.0, "Lemo siap");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +451,76 @@ mod tests {
         );
         let head = git_head(dir.path()).expect("a commit exists");
         assert_eq!(library_state_with(dir.path(), &head), LibraryState::Ready);
+    }
+
+    fn write_style(root: &Path, slug: &str, json: &str) {
+        let dir = root.join("styles").join(slug);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("style.json"), json).unwrap();
+    }
+
+    #[test]
+    fn list_styles_filters_image_styles_and_sorts() {
+        let dir = tempfile::tempdir().unwrap();
+        write_style(
+            dir.path(),
+            "whiteboard",
+            r#"{"slug":"whiteboard","en":"Whiteboard Explainer","cn":"白板讲解","category_en":"Sketch & Board"}"#,
+        );
+        write_style(
+            dir.path(),
+            "chalkboard",
+            r#"{"slug":"chalkboard","en":"Chalkboard","cn":"黑板粉笔","category_en":"Sketch & Board"}"#,
+        );
+        write_style(
+            dir.path(),
+            "caption-news",
+            r#"{"slug":"caption-news","en":"Caption News","cn":"字幕新闻","category_en":"Edit & Documentary"}"#,
+        );
+        write_style(
+            dir.path(),
+            "manga-panels",
+            r#"{"slug":"manga-panels","en":"Manga Panels","cn":"漫画","category_en":"Cartoons","needs":["image-generation"]}"#,
+        );
+        write_style(dir.path(), "rusak", "{ bukan json");
+        std::fs::create_dir_all(dir.path().join("styles").join("tanpa-json")).unwrap();
+
+        let styles = list_styles(dir.path()).unwrap();
+        let slugs: Vec<&str> = styles.iter().map(|s| s.slug.as_str()).collect();
+        // Category first, then name; the image style and the broken ones are gone.
+        assert_eq!(slugs, ["caption-news", "chalkboard", "whiteboard"]);
+        assert_eq!(styles[0].category, "Edit & Documentary");
+        assert_eq!(styles[2].name_zh, "白板讲解");
+    }
+
+    #[test]
+    fn list_styles_errors_when_not_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = list_styles(dir.path()).unwrap_err();
+        assert!(err.contains("Lemo belum terpasang"), "{err}");
+    }
+
+    #[test]
+    fn install_refuses_unsafe_home() {
+        assert!(check_install_home(Path::new("")).is_err());
+        assert!(check_install_home(Path::new("lemo")).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        // A folder that has other things in it and is not a Lemo checkout is not ours to fill.
+        let busy = dir.path().join("lemo-opuscar");
+        std::fs::create_dir_all(&busy).unwrap();
+        std::fs::write(busy.join("dokumen-saya.txt"), "penting").unwrap();
+        let err = check_install_home(&busy).unwrap_err();
+        assert!(err.contains("bukan folder Lemo"), "{err}");
+        // A missing folder and an empty one are fine.
+        assert!(check_install_home(&dir.path().join("baru")).is_ok());
+        let empty = dir.path().join("kosong");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(check_install_home(&empty).is_ok());
+    }
+
+    #[test]
+    fn fetch_args_take_only_the_pinned_commit() {
+        let args = fetch_args("abc123");
+        assert_eq!(args, ["fetch", "--depth", "1", "origin", "abc123"]);
     }
 }

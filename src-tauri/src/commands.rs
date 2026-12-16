@@ -429,6 +429,55 @@ pub fn get_lemo_status(state: State<'_, AppState>) -> crate::lemo::LemoStatus {
     crate::lemo::status(&crate::lemo::home(&state.settings_path))
 }
 
+#[tauri::command(async)]
+pub fn list_lemo_styles(state: State<'_, AppState>) -> Result<Vec<crate::lemo::LemoStyle>, String> {
+    crate::lemo::list_styles(&crate::lemo::home(&state.settings_path))
+}
+
+#[derive(Clone, Serialize)]
+struct LemoInstallProgress {
+    value: f32,
+    message: String,
+}
+
+#[derive(Clone, Serialize)]
+struct LemoInstallFinished {
+    error: Option<String>,
+}
+
+/// Downloads and sets up the pinned Lemo library. Takes the single job slot, so Cancel stops
+/// it; progress arrives as `lemo-install-progress` and the end as `lemo-install-finished`.
+#[tauri::command]
+pub fn install_lemo(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let cancel = state.jobs.start()?;
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let state = handle.state::<AppState>();
+        let progress_handle = handle.clone();
+        let ctx = JobCtx {
+            cancel,
+            progress: Box::new(move |value, message| {
+                let _ = progress_handle.emit(
+                    "lemo-install-progress",
+                    LemoInstallProgress {
+                        value,
+                        message: message.to_string(),
+                    },
+                );
+            }),
+        };
+        let result = crate::lemo::install(&crate::lemo::home(&state.settings_path), &ctx);
+        state.jobs.finish();
+        let _ = handle.emit(
+            "lemo-install-finished",
+            LemoInstallFinished {
+                error: result.err(),
+            },
+        );
+    });
+    Ok(())
+}
+
 #[tauri::command]
 pub fn list_styles() -> Vec<StyleInfo> {
     crate::styles::all()

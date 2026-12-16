@@ -255,6 +255,7 @@ fn fail(mut record: RunRecord, message: String, started: Instant) -> Failure {
 
 /// Same as [`run`], with the program injected. `Ok` means Claude reported success and
 /// `films/<film_name>/final.mp4` exists; the caller writes `lemo.json` from either side.
+#[allow(clippy::result_large_err)] // the error side is the rare path; it carries the whole record
 pub fn run_with(launch: &Launch, req: &Request, ctx: &JobCtx) -> Result<RunRecord, Failure> {
     let started = Instant::now();
     let mut record = RunRecord {
@@ -332,10 +333,8 @@ pub fn run_with(launch: &Launch, req: &Request, ctx: &JobCtx) -> Result<RunRecor
         record.cost_usd = *cost_usd;
         record.turns = *turns;
     }
-    if let Err(e) = &ran {
-        if is_stop(e) {
-            return Err(fail(record, e.clone(), started));
-        }
+    if let Some(e) = ran.as_ref().err().filter(|e| is_stop(e)) {
+        return Err(fail(record, e.clone(), started));
     }
     let Some(Event::Result {
         ok,
@@ -375,6 +374,7 @@ pub fn run_with(launch: &Launch, req: &Request, ctx: &JobCtx) -> Result<RunRecor
     Ok(record)
 }
 
+#[allow(clippy::result_large_err)]
 pub fn run(req: &Request, ctx: &JobCtx) -> Result<RunRecord, Failure> {
     run_with(&Launch::claude(), req, ctx)
 }

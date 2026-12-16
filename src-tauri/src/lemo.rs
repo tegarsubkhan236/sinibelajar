@@ -523,6 +523,8 @@ pub fn run_video(
         timeout: RUN_TIMEOUT,
         style: &workspace.lemo_style,
     };
+    // Effects of an earlier film must not pass for this run's.
+    let _ = std::fs::remove_file(film_dir.join("sfx.wav"));
     let mut record = match run(&request, ctx) {
         Ok(record) => record,
         Err((message, record)) => {
@@ -547,11 +549,28 @@ pub fn run_video(
         let _ = lemo_run::write_record(&dir, &record);
         return Err(message);
     }
+    // The film's sound effects, kept apart from the voice (combine mixes them in). They are an
+    // extra: when they cannot be used the video is still made, without them.
+    let sfx_part = dir.join("sfx.part.wav");
+    let film_sfx = film_dir.join("sfx.wav");
+    let has_sfx = film_sfx.is_file()
+        && lemo_conform::conform_sfx(
+            &film_sfx,
+            &sfx_part,
+            lemo_conform::expected_frames(&durations),
+            ctx,
+        )
+        .is_ok();
     lemo_run::write_record(&dir, &record)?;
 
     let video = dir.join("video.mp4");
     let _ = std::fs::remove_file(&video);
     std::fs::rename(&part, &video).map_err(|e| format!("Gagal memindahkan video: {e}"))?;
+    let sfx = dir.join(crate::combine::SFX_FILE);
+    let _ = std::fs::remove_file(&sfx);
+    if has_sfx {
+        let _ = std::fs::rename(&sfx_part, &sfx);
+    }
     let mut project = store.load_project(ws, id)?;
     project.fallback_scenes.clear();
     store.save_project(ws, &project)?;
@@ -1050,6 +1069,68 @@ mod tests {
                     .is_file()
             );
         }
+    }
+
+    fn make_sfx(path: &Path, secs: u32) {
+        let ok = process::command("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg(format!("sine=f=880:d={secs}"))
+            .arg(path)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ok);
+    }
+
+    #[test]
+    fn run_video_keeps_the_films_sound_effects_as_their_own_track() {
+        if !ffmpeg_ok() {
+            eprintln!("ffmpeg not available; skipping");
+            return;
+        }
+        let (_d, store, ws, id, home) = video_setup(&[1.0, 1.0]);
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        // Effects of an earlier film must not be taken for this run's.
+        let name = film_name(&ws, &id).unwrap();
+        let film = home.join("films").join(&name);
+        std::fs::create_dir_all(&film).unwrap();
+        make_sfx(&film.join("sfx.wav"), 5);
+
+        let with_sfx = std::cell::Cell::new(true);
+        let go = |store: &Store| {
+            run_video(
+                store,
+                &ws,
+                &id,
+                &ctx(),
+                &settings_ok(),
+                None,
+                &home,
+                |req: &Request, _| {
+                    let dir = req.home.join("films").join(req.film_name);
+                    assert!(
+                        !dir.join("sfx.wav").exists(),
+                        "stale effects must be cleared before the run"
+                    );
+                    assert!(make_film(&dir.join("final.mp4"), 2));
+                    if with_sfx.get() {
+                        // Longer than the film: it must be cut to the film's length.
+                        make_sfx(&dir.join("sfx.wav"), 3);
+                    }
+                    Ok(record(true, 0.5))
+                },
+            )
+        };
+        go(&store).unwrap();
+        let sfx = pdir.join("sfx.wav");
+        assert!(sfx.is_file());
+        let secs = crate::combine::probe_duration(&sfx).unwrap();
+        assert!((secs - 2.0).abs() < 0.1, "sfx length {secs}");
+        assert!(!pdir.join("sfx.part.wav").exists());
+
+        with_sfx.set(false);
+        go(&store).unwrap();
+        assert!(!sfx.exists(), "a film without effects leaves none behind");
     }
 
     #[test]

@@ -52,6 +52,9 @@ pub fn build(input: &PromptInput) -> String {
     p.push_str(&format!("- Size: {w}x{h}, 30 fps.\n"));
     p.push_str("- No music (skip the score entirely to save time); a few simple sound effects are fine. No storyboard stop. No subtitles needed beyond what the style itself shows on screen.\n");
     p.push_str(&format!(
+        "- Sound effects: besides whatever is in final.mp4, also write the effects you made as their own track, films/{film}/sfx.wav: only the sound effects (no voice, no music), the same length and timeline as the film, with silence between effects. The app mixes this track under its own voice. If the film has no sound effects, skip this file.\n"
+    ));
+    p.push_str(&format!(
         "- Final deliverable: films/{film}/final.mp4 (the narration does not have to be mixed in: the app adds the voice itself, so a silent picture is fine).\n"
     ));
     if !input.direction_notes.trim().is_empty() {
@@ -69,6 +72,22 @@ pub fn build(input: &PromptInput) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_effects_are_asked_for_as_their_own_track() {
+        let text = build(&PromptInput {
+            style: "whiteboard",
+            topic: "t",
+            language: "Indonesia",
+            direction_notes: "",
+            scenes: &[("a.mp3".to_string(), 1.0, "x".to_string())],
+            size: (1280, 720),
+            film_name: "film-1",
+        });
+        assert!(text.contains("films/film-1/sfx.wav"), "{text}");
+        assert!(text.contains("no voice"), "{text}");
+        assert!(text.contains("no music"), "{text}");
+    }
 
     fn scenes() -> Vec<(String, f64, String)> {
         vec![

@@ -13,6 +13,10 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 pub const FINAL_FILE: &str = "final.mp4";
+/// Sound effects of a Lemo film, kept apart from the voice and mixed in here.
+pub const SFX_FILE: &str = "sfx.wav";
+/// Effects sit under the voice.
+const SFX_GAIN: f64 = 0.5;
 const FPS: f64 = 30.0;
 
 /// ffmpeg arguments that mux `video` with `audio` (file, frames of its scene).
@@ -22,10 +26,15 @@ const FPS: f64 = 30.0;
 /// `video_secs` is the length of the video. Normally it equals the sum of the scene lengths and
 /// the video is copied. When the audio was made again and is now longer or shorter, the video
 /// is re-encoded to the audio length instead (last frame held, or cut).
-pub fn ffmpeg_args(
+///
+/// An optional sound-effects track (`sfx`) is mixed under the voice. It is used only when the
+/// video matches the voice in length: after a new voice the picture has been stretched or cut,
+/// and the effects would land on the wrong frames.
+pub fn ffmpeg_args_sfx(
     video: &Path,
     audio: &[(PathBuf, u32)],
     video_secs: f64,
+    sfx: Option<&Path>,
     out: &Path,
 ) -> Vec<String> {
     let audio_secs = audio.iter().map(|(_, f)| *f as f64 / FPS).sum::<f64>();
@@ -48,6 +57,16 @@ pub fn ffmpeg_args(
         labels.push_str(&format!("[a{i}]"));
     }
     graph.push_str(&format!("{labels}concat=n={}:v=0:a=1[aout]", audio.len()));
+    let mut audio_map = "[aout]";
+    if let (Some(sfx), true) = (sfx, matches) {
+        args.push("-i".to_string());
+        args.push(sfx.to_string_lossy().to_string());
+        let n = audio.len() + 1;
+        graph.push_str(&format!(
+            ";[{n}:a]volume={SFX_GAIN}[fx];[aout][fx]amix=inputs=2:duration=first:normalize=0[amixed]"
+        ));
+        audio_map = "[amixed]";
+    }
     let video_map = if matches {
         "0:v".to_string()
     } else {
@@ -64,7 +83,7 @@ pub fn ffmpeg_args(
         "-map",
         &video_map,
         "-map",
-        "[aout]",
+        audio_map,
     ] {
         args.push(a.to_string());
     }
@@ -120,7 +139,9 @@ pub fn run(store: &Store, ws: &str, id: &str, ctx: &JobCtx) -> Result<(), String
     let part = dir.join("final.part.mp4");
     let mut cmd = process::command("ffmpeg");
     let video_secs = probe_duration(&video)?;
-    cmd.args(ffmpeg_args(&video, &audio, video_secs, &part));
+    let sfx = dir.join(SFX_FILE);
+    let sfx = sfx.is_file().then_some(sfx.as_path());
+    cmd.args(ffmpeg_args_sfx(&video, &audio, video_secs, sfx, &part));
     let result = process::run(
         cmd,
         None,
@@ -167,6 +188,15 @@ pub fn probe_duration(file: &Path) -> Result<f64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ffmpeg_args(
+        video: &Path,
+        audio: &[(PathBuf, u32)],
+        video_secs: f64,
+        out: &Path,
+    ) -> Vec<String> {
+        ffmpeg_args_sfx(video, audio, video_secs, None, out)
+    }
 
     fn make_audio(path: &Path, secs: &str) {
         let ok = crate::process::command("ffmpeg")
@@ -382,6 +412,130 @@ mod tests {
         run(&store, &ws.id, &p.id, &ctx).unwrap();
         assert_eq!(streams(&dir.join(FINAL_FILE)), vec!["audio", "video"]);
         assert!(!dir.join("final.part.mp4").exists());
+    }
+
+    #[test]
+    fn sfx_is_mixed_under_the_voice_only_when_lengths_match() {
+        let tracks = [(PathBuf::from("a.mp3"), 60)];
+        let sfx = Path::new("sfx.wav");
+        let with = ffmpeg_args_sfx(
+            Path::new("v.mp4"),
+            &tracks,
+            2.0,
+            Some(sfx),
+            Path::new("o.mp4"),
+        )
+        .join(" ");
+        assert!(with.contains("-i sfx.wav"), "{with}");
+        assert!(with.contains("volume=0.5"), "{with}");
+        assert!(
+            with.contains("amix=inputs=2:duration=first:normalize=0"),
+            "{with}"
+        );
+        assert!(with.contains("-map [amixed]"), "{with}");
+        // The video is out of step with the voice (a new voice was made): effects would land
+        // on the wrong picture, so they are left out.
+        let off = ffmpeg_args_sfx(
+            Path::new("v.mp4"),
+            &tracks,
+            5.0,
+            Some(sfx),
+            Path::new("o.mp4"),
+        )
+        .join(" ");
+        assert!(!off.contains("sfx.wav") && !off.contains("amix"), "{off}");
+        let none =
+            ffmpeg_args_sfx(Path::new("v.mp4"), &tracks, 2.0, None, Path::new("o.mp4")).join(" ");
+        assert!(
+            !none.contains("amix") && none.contains("-map [aout]"),
+            "{none}"
+        );
+    }
+
+    fn max_volume_db(file: &Path) -> f64 {
+        let out = process::output_of_args(
+            "ffmpeg",
+            &[
+                "-i",
+                &file.to_string_lossy(),
+                "-af",
+                "volumedetect",
+                "-vn",
+                "-f",
+                "null",
+                "-",
+            ],
+        )
+        .unwrap();
+        let line = out.lines().find(|l| l.contains("max_volume:")).unwrap();
+        line.split("max_volume:")
+            .nth(1)
+            .unwrap()
+            .trim()
+            .trim_end_matches(" dB")
+            .parse()
+            .unwrap()
+    }
+
+    #[test]
+    fn run_mixes_sfx_wav_into_the_final_audio() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path().join("library"));
+        let ws = store
+            .save_workspace(crate::model::Workspace {
+                id: String::new(),
+                name: "W".to_string(),
+                narration_rules: String::new(),
+                visual_rules: String::new(),
+                caption_rules: String::new(),
+                language: "Indonesia".to_string(),
+                aspect: crate::model::Aspect::Landscape,
+                voice_id: String::new(),
+                animation_style: "custom".to_string(),
+                video_engine: "lemo".to_string(),
+                lemo_style: String::new(),
+            })
+            .unwrap();
+        let p = store.create_project(&ws.id, "P").unwrap();
+        let dir = store.project_dir(&ws.id, &p.id).unwrap();
+        let ctx = JobCtx {
+            cancel: std::sync::Arc::new(AtomicBool::new(false)),
+            progress: Box::new(|_, _| {}),
+        };
+        make_video(&dir.join("video.mp4"), "2");
+        fs::create_dir_all(dir.join("audio")).unwrap();
+        make_audio(&dir.join("audio/s1.mp3"), "2");
+        Store::write_json(
+            &dir.join(tts::AUDIO_FILE),
+            &vec![AudioTrack {
+                file: "s1.mp3".to_string(),
+                duration_secs: 2.0,
+            }],
+        )
+        .unwrap();
+
+        // The narration here is silence, so any sound in the result comes from the effects.
+        run(&store, &ws.id, &p.id, &ctx).unwrap();
+        assert!(max_volume_db(&dir.join(FINAL_FILE)) < -80.0);
+
+        let ok = crate::process::command("ffmpeg")
+            .args([
+                "-y",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:d=2",
+            ])
+            .arg(dir.join(SFX_FILE))
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        run(&store, &ws.id, &p.id, &ctx).unwrap();
+        assert!(max_volume_db(&dir.join(FINAL_FILE)) > -30.0);
+        assert_eq!(streams(&dir.join(FINAL_FILE)), vec!["audio", "video"]);
     }
 
     #[test]

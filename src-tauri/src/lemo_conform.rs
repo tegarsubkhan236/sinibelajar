@@ -60,6 +60,52 @@ pub fn conform_args(input: &Path, output: &Path, size: (u32, u32), frames: u32) 
     .collect()
 }
 
+/// ffmpeg arguments that turn the film's own sound-effects track into a 44.1 kHz stereo wav of
+/// exactly `secs`: padded with silence when short, cut when long.
+pub fn sfx_args(input: &Path, output: &Path, secs: f64) -> Vec<String> {
+    [
+        "-y",
+        "-loglevel",
+        "error",
+        "-i",
+        &input.to_string_lossy(),
+        "-vn",
+        "-af",
+        &format!("apad=whole_dur={secs:.4}"),
+        "-t",
+        &format!("{secs:.3}"),
+        "-ar",
+        "44100",
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s16le",
+        &output.to_string_lossy(),
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
+/// Writes `output` (the effects track fitted to `frames`). A bad or unreadable track is an
+/// error here; the caller decides that it is not worth failing the video.
+pub fn conform_sfx(input: &Path, output: &Path, frames: u32, ctx: &JobCtx) -> Result<(), String> {
+    let secs = frames as f64 / FPS as f64;
+    let mut cmd = process::command("ffmpeg");
+    cmd.args(sfx_args(input, output, secs));
+    if let Err(e) = process::run(
+        cmd,
+        None,
+        &ctx.cancel,
+        Duration::from_secs(300),
+        &mut |_| {},
+    ) {
+        let _ = std::fs::remove_file(output);
+        return Err(e);
+    }
+    Ok(())
+}
+
 fn frame_count(file: &Path) -> Option<u32> {
     process::output_of_args(
         "ffprobe",
@@ -119,6 +165,20 @@ pub fn conform(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sfx_args_drop_video_and_pad_and_cap_to_the_film_length() {
+        let args = sfx_args(Path::new("in.mp4"), Path::new("out.wav"), 2.0);
+        let line = args.join(" ");
+        assert!(line.contains("-vn"), "{line}");
+        assert!(line.contains("apad=whole_dur=2.0000"), "{line}");
+        assert!(line.contains("-t 2.000"), "{line}");
+        assert!(
+            line.contains("-ar 44100") && line.contains("-ac 2"),
+            "{line}"
+        );
+        assert_eq!(args.last().unwrap(), "out.wav");
+    }
     use crate::jobs::JobCtx;
     use std::path::Path;
     use std::sync::Arc;

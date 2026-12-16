@@ -311,6 +311,8 @@ fn publish(
     Store::write_json(&scenes_dir.join(MANIFEST_FILE), &manifest)?;
     let video = dir.join(VIDEO_FILE);
     let _ = fs::remove_file(&video);
+    // A new silent video: the effects of an earlier Lemo film no longer belong to it.
+    let _ = fs::remove_file(dir.join(crate::combine::SFX_FILE));
     fs::rename(stage.join(VIDEO_FILE), &video).map_err(|e| io("Gagal memindahkan video", e))
 }
 
@@ -823,6 +825,8 @@ mod tests {
     fn run_writes_scenes_video_and_marks_fallbacks() {
         let (_dir, store, ws, id) = setup(&["Satu", "Gagal", "Tiga"], &[1.0, 2.0, 0.5]);
         let jobs = RefCell::new(Vec::new());
+        let old_sfx = store.project_dir(&ws, &id).unwrap().join("sfx.wav");
+        std::fs::write(&old_sfx, b"effects of an earlier film").unwrap();
         run_with(
             &store,
             &ws,
@@ -841,6 +845,10 @@ mod tests {
 
         let pdir = store.project_dir(&ws, &id).unwrap();
         assert_eq!(std::fs::read(pdir.join("video.mp4")).unwrap(), b"video");
+        assert!(
+            !old_sfx.exists(),
+            "a new Remotion video drops old film effects"
+        );
         assert!(pdir.join("scenes/scene-01.tsx").is_file());
         assert!(
             !pdir.join("scenes/scene-02.tsx").exists(),

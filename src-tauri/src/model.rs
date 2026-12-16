@@ -27,6 +27,9 @@ pub struct Workspace {
     pub name: String,
     pub narration_rules: String,
     pub visual_rules: String,
+    /// Style notes for titles and descriptions (tone, required hashtags, words to avoid).
+    #[serde(default)]
+    pub caption_rules: String,
     pub language: String,
     pub aspect: Aspect,
     pub voice_id: String,
@@ -39,6 +42,7 @@ pub enum Step {
     Audio,
     Video,
     Combine,
+    Caption,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -62,6 +66,8 @@ pub struct Steps {
     pub audio: StepState,
     pub video: StepState,
     pub combine: StepState,
+    #[serde(default)]
+    pub caption: StepState,
 }
 
 impl Steps {
@@ -71,6 +77,7 @@ impl Steps {
             Step::Audio => &self.audio,
             Step::Video => &self.video,
             Step::Combine => &self.combine,
+            Step::Caption => &self.caption,
         }
     }
 
@@ -80,6 +87,7 @@ impl Steps {
             Step::Audio => &mut self.audio,
             Step::Video => &mut self.video,
             Step::Combine => &mut self.combine,
+            Step::Caption => &mut self.caption,
         }
     }
 }
@@ -135,8 +143,26 @@ mod tests {
             "\"combine\""
         );
         assert_eq!(
+            serde_json::to_string(&Step::Caption).unwrap(),
+            "\"caption\""
+        );
+        assert_eq!(
             serde_json::to_string(&StepStatus::Stale).unwrap(),
             "\"stale\""
         );
+    }
+
+    #[test]
+    fn files_saved_before_captions_existed_still_load() {
+        let steps: Steps = serde_json::from_str(
+            r#"{"narration":{"status":"done","error":null},"audio":{"status":"empty","error":null},"video":{"status":"empty","error":null},"combine":{"status":"empty","error":null}}"#,
+        )
+        .unwrap();
+        assert_eq!(steps.caption.status, StepStatus::Empty);
+        let ws: Workspace = serde_json::from_str(
+            r#"{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"16:9","voice_id":""}"#,
+        )
+        .unwrap();
+        assert_eq!(ws.caption_rules, "");
     }
 }

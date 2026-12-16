@@ -131,6 +131,16 @@ export function WorkspacePage({ ws, go }: { ws: string; go: Go }) {
             />
             <small>Warna, gaya gambar, dan ukuran teks pada animasi.</small>
           </label>
+          <label className="field">
+            <span>Aturan caption</span>
+            <textarea
+              rows={3}
+              value={draft.caption_rules}
+              placeholder="Contoh: sapa penonton dengan &quot;adik-adik&quot;, selalu pakai #BelajarIPA, hindari kata &quot;rahasia&quot;."
+              onChange={(e) => set("caption_rules", e.target.value)}
+            />
+            <small>Gaya judul dan deskripsi untuk memposting video, termasuk hashtag wajib.</small>
+          </label>
           <div className="field-row">
             <label className="field">
               <span>Bahasa narasi</span>

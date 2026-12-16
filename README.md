@@ -10,6 +10,7 @@ Aplikasi desktop (Windows) untuk membuat video animasi edukasi. Anda hanya menul
    2. **Suara**: Fish Audio membacakan tiap adegan.
    3. **Video**: Claude menulis animasi (kode Remotion) per adegan, lalu dirender di komputer ini. Durasi tiap adegan mengikuti suaranya.
    4. **Gabung**: ffmpeg menyatukan video dan suara menjadi `final.mp4`.
+   5. **Caption**: Claude menulis tiga pilihan judul, hook, deskripsi, dan hashtag untuk memposting video. Anda pilih satu, edit, lalu salin.
 3. Hasil: video 720p, 30 fps (16:9, 9:16 atau 1:1).
 
 Mengubah langkah sebelumnya menandai langkah sesudahnya "usang" sampai dijalankan ulang.

@@ -152,6 +152,7 @@ mod tests {
                 name: "W".to_string(),
                 narration_rules: String::new(),
                 visual_rules: String::new(),
+                caption_rules: String::new(),
                 language: "Indonesia".to_string(),
                 aspect: Aspect::Landscape,
                 voice_id: "v1".to_string(),

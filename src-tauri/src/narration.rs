@@ -102,6 +102,7 @@ mod tests {
             name: "IPA".to_string(),
             narration_rules: rules.to_string(),
             visual_rules: "gaya datar dan bersih".to_string(),
+            caption_rules: String::new(),
             language: "Indonesia".to_string(),
             aspect: Aspect::Landscape,
             voice_id: String::new(),

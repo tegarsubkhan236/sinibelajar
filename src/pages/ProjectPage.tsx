@@ -11,6 +11,7 @@ import {
   type Step,
 } from "../api";
 import type { Go, StartJob } from "../App";
+import { CaptionEditor } from "../components/CaptionEditor";
 import { StepCard } from "../components/StepCard";
 
 const COPY: Record<Step, { title: string; hint: string; run: string; rerun: string }> = {
@@ -37,6 +38,12 @@ const COPY: Record<Step, { title: string; hint: string; run: string; rerun: stri
     hint: "Video dan suara disatukan menjadi satu file.",
     run: "Gabungkan",
     rerun: "Gabungkan ulang",
+  },
+  caption: {
+    title: "Caption",
+    hint: "Judul, deskripsi, dan hashtag untuk memposting video, dibuat dari narasi. Pilih satu gaya, lalu edit bila perlu.",
+    run: "Buat caption",
+    rerun: "Buat ulang caption",
   },
 };
 
@@ -170,6 +177,14 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                     </li>
                   ))}
                 </ol>
+              )}
+              {step === "caption" && view.caption && view.caption.options.length > 0 && (
+                <CaptionEditor
+                  caption={view.caption}
+                  onSave={async (file) => {
+                    await api.saveCaption(ws, id, file);
+                  }}
+                />
               )}
               {step === "combine" && unlocked && project.steps.video.status === "stale" && (
                 <p className="notice">

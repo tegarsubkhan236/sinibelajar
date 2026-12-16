@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-SiniBelajar is a Tauri 2 desktop app with a React 19 + TypeScript frontend built by Vite. All four pipeline steps (narration, audio, video, combine) are implemented; the UI text is Indonesian.
+SiniBelajar is a Tauri 2 desktop app with a React 19 + TypeScript frontend built by Vite. All five pipeline steps (narration, audio, video, combine, caption) are implemented; the UI text is Indonesian.
 
 ## Product
 
@@ -70,14 +70,15 @@ Changes that span both sides:
 
 ### Pipeline
 
-Four steps per project, `narration → audio → video → combine` (`model.rs` `Step`, `pipeline.rs`). A step runs only when the previous one is `Done`; a success marks later `Done` steps `Stale`; a failure only records the error and keeps the earlier result. One job runs at a time (`jobs.rs`) and can be cancelled; `commands.rs` `run_step` runs it on a thread and emits `job-progress` / `job-finished`.
+Five steps per project, `narration → audio → video → combine → caption` (`model.rs` `Step`, `pipeline.rs`). A step runs only when the previous one is `Done`; a success marks later `Done` steps `Stale`; a failure only records the error and keeps the earlier result. One job runs at a time (`jobs.rs`) and can be cancelled; `commands.rs` `run_step` runs it on a thread and emits `job-progress` / `job-finished`.
 
 | Step | Module | What it does |
 |---|---|---|
 | narration | `narration.rs`, `claude.rs` | Calls the installed `claude` CLI (`-p`, JSON schema, prompt on stdin) and writes `narration.json` (scenes: title, narration, visual). |
 | audio | `tts.rs`, `fish.rs`, `combine.rs` | One Fish Audio mp3 per scene (the workspace `voice_id` is picked in `VoicePicker.tsx`, which browses the public `GET /model` library without a key; an empty voice id makes Fish pick a random voice per scene) in `audio/` (named by content hash, so unchanged scenes are reused), durations from ffprobe into `audio.json`. |
 | video | `scenes.rs`, `render.rs`, `renderer/` | Claude writes one Remotion TSX per scene, `renderer` validates and test-renders it (3 attempts, then a fallback template), then renders the silent `video.mp4`. Scene length = audio duration. Built in `staging/` and swapped in only on success. |
-| combine | `combine.rs` | ffmpeg pads each audio track to its scene length, concatenates, copies the video stream and writes `final.mp4`. |
+| combine | `combine.rs` | ffmpeg pads each audio track to its scene length, concatenates, copies the video stream and writes `final.mp4`. May run on an out-of-date video (new voice): then the video is re-encoded to the audio length. |
+| caption | `caption.rs` | Claude writes 3 styles (title, hook, description, hashtags) from the narration and the workspace `caption_rules`; output is validated against YouTube limits (title 100, description 5000, 5 hashtags) with up to 3 attempts; the user edits it in `CaptionEditor.tsx`; stored in `caption.json`. |
 
 Projects live under `%APPDATA%\com.tegarsubkhan236.sinibelajar\library\<workspace>\<project>\` as plain files (`store.rs`). The Fish Audio key is only in the Windows Credential Manager (`secrets.rs`, set from the Settings dialog). The renderer folder is located at compile time (`CARGO_MANIFEST_DIR/../renderer`), so a built app still reads it from the repo.
 

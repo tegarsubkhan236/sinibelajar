@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Aspect = "16:9" | "9:16" | "1:1";
-export type Step = "narration" | "audio" | "video" | "combine";
+export type Step = "narration" | "audio" | "video" | "combine" | "caption";
 export type StepStatus = "empty" | "done" | "stale";
 
 export interface Workspace {
@@ -10,6 +10,7 @@ export interface Workspace {
   name: string;
   narration_rules: string;
   visual_rules: string;
+  caption_rules: string;
   language: string;
   aspect: Aspect;
   voice_id: string;
@@ -46,6 +47,7 @@ export interface ProjectView {
   dir: string;
   video_version: number | null;
   final_version: number | null;
+  caption: CaptionFile | null;
 }
 
 export interface Settings {
@@ -75,6 +77,22 @@ export interface JobFinished {
   error: string | null;
 }
 
+export interface CaptionOption {
+  style: string;
+  title: string;
+  hook: string;
+  description: string;
+  hashtags: string[];
+}
+
+export interface CaptionFile {
+  options: CaptionOption[];
+  chosen: number;
+}
+
+/** YouTube's limits (characters) and the number of hashtags worth using. */
+export const CAPTION_LIMITS = { title: 100, description: 5000, hashtags: 5 };
+
 export interface Voice {
   id: string;
   title: string;
@@ -89,12 +107,14 @@ export interface VoicePage {
   has_more: boolean;
 }
 
-export const STEPS: Step[] = ["narration", "audio", "video", "combine"];
+export const STEPS: Step[] = ["narration", "audio", "video", "combine", "caption"];
 
 /** Steps that the backend can run so far. Grows as each step is built. */
-export const IMPLEMENTED: Step[] = ["narration", "audio", "video", "combine"];
+export const IMPLEMENTED: Step[] = ["narration", "audio", "video", "combine", "caption"];
 
 export const api = {
+  saveCaption: (workspace: string, project: string, caption: CaptionFile) =>
+    invoke<CaptionFile>("save_caption", { workspace, project, caption }),
   listVoices: (query: string, language: string, page: number) =>
     invoke<VoicePage>("list_voices", { query, language, page }),
   listWorkspaces: () => invoke<Workspace[]>("list_workspaces"),

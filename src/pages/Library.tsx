@@ -31,6 +31,7 @@ export function Library({ go }: { go: Go }) {
         name: trimmed,
         narration_rules: DEFAULT_NARRATION_RULES,
         visual_rules: DEFAULT_VISUAL_RULES,
+        caption_rules: "",
         language: "Indonesia",
         aspect: "16:9",
         voice_id: "",

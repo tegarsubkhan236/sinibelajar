@@ -1,6 +1,12 @@
 use crate::model::{Step, StepStatus, Steps};
 
-const ORDER: [Step; 4] = [Step::Narration, Step::Audio, Step::Video, Step::Combine];
+const ORDER: [Step; 5] = [
+    Step::Narration,
+    Step::Audio,
+    Step::Video,
+    Step::Combine,
+    Step::Caption,
+];
 
 fn position(step: Step) -> usize {
     ORDER
@@ -46,7 +52,7 @@ mod tests {
 
     fn all_done() -> Steps {
         let mut s = Steps::default();
-        for step in [Step::Narration, Step::Audio, Step::Video, Step::Combine] {
+        for step in ORDER {
             s.get_mut(step).status = StepStatus::Done;
         }
         s
@@ -88,6 +94,18 @@ mod tests {
         let mut s = all_done();
         s.audio.status = StepStatus::Stale;
         assert!(!can_run(&s, Step::Video));
+    }
+
+    #[test]
+    fn caption_comes_after_combine_and_goes_stale_with_earlier_steps() {
+        let mut s = all_done();
+        s.combine.status = StepStatus::Empty;
+        assert!(!can_run(&s, Step::Caption));
+        s.combine.status = StepStatus::Done;
+        assert!(can_run(&s, Step::Caption));
+        succeed(&mut s, Step::Narration);
+        assert_eq!(s.caption.status, StepStatus::Stale);
+        assert_eq!(s.combine.status, StepStatus::Stale);
     }
 
     #[test]

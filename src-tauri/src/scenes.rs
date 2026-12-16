@@ -359,6 +359,7 @@ mod tests {
             name: "W".to_string(),
             narration_rules: String::new(),
             visual_rules: "latar putih, warna solid".to_string(),
+            caption_rules: String::new(),
             language: "Indonesia".to_string(),
             aspect: Aspect::Landscape,
             voice_id: String::new(),

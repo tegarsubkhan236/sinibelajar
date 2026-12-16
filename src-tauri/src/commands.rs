@@ -1,5 +1,6 @@
 //! Tauri commands: thin wrappers over the store and the step runners.
 
+use crate::caption::{self, CaptionFile};
 use crate::jobs::{JobCtx, Jobs};
 use crate::model::{AudioTrack, Project, Scene, Step, Workspace};
 use crate::narration::{self, NarrationFile};
@@ -28,6 +29,7 @@ pub struct ProjectView {
     pub video_version: Option<u64>,
     /// Same, for `final.mp4`.
     pub final_version: Option<u64>,
+    pub caption: Option<CaptionFile>,
 }
 
 #[derive(Debug, Serialize)]
@@ -75,6 +77,7 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
         dir: dir.to_string_lossy().to_string(),
         video_version: file_version(&dir.join("video.mp4")),
         final_version: file_version(&dir.join(combine::FINAL_FILE)),
+        caption: Store::read_json::<CaptionFile>(&dir.join(caption::FILE)).ok(),
     })
 }
 
@@ -118,7 +121,7 @@ pub fn finish_step(
 fn is_implemented(step: Step) -> bool {
     matches!(
         step,
-        Step::Narration | Step::Audio | Step::Video | Step::Combine
+        Step::Narration | Step::Audio | Step::Video | Step::Combine | Step::Caption
     )
 }
 
@@ -132,6 +135,17 @@ pub async fn list_voices(
     tauri::async_runtime::spawn_blocking(move || fish::list_voices(&query, &language, page))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Saves the user's edits to the caption options.
+#[tauri::command]
+pub fn save_caption(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+    caption: CaptionFile,
+) -> Result<CaptionFile, String> {
+    caption::save(&state.store, &workspace, &project, caption)
 }
 
 #[tauri::command]
@@ -248,6 +262,7 @@ pub fn run_step(
                 model,
             ),
             Step::Combine => combine::run(&state.store, &workspace, &project, &ctx),
+            Step::Caption => caption::run(&state.store, &workspace, &project, &ctx, model),
         };
 
         let outcome = finish_step(&state.store, &workspace, &project, step, result);
@@ -325,6 +340,7 @@ mod tests {
                 name: "W".to_string(),
                 narration_rules: String::new(),
                 visual_rules: String::new(),
+                caption_rules: String::new(),
                 language: "Indonesia".to_string(),
                 aspect: Aspect::Landscape,
                 voice_id: String::new(),

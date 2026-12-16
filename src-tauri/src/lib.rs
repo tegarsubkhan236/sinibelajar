@@ -1,3 +1,4 @@
+mod caption;
 mod claude;
 mod combine;
 mod commands;
@@ -48,6 +49,7 @@ pub fn run() {
             commands::save_settings,
             commands::check_tools,
             commands::list_voices,
+            commands::save_caption,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -666,3 +666,55 @@ textarea {
     width: 100%;
   }
 }
+
+/* Caption editor */
+
+.caption {
+  display: grid;
+  gap: 12px;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tab {
+  padding: 5px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--paper-2);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.tab.on {
+  border-color: var(--pencil);
+  background: var(--pencil);
+  color: var(--pencil-ink);
+}
+
+.field-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.counter {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.counter.over {
+  color: var(--margin);
+  font-weight: 600;
+}
+
+.caption-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

@@ -345,6 +345,7 @@ mod tests {
                 name: "W".to_string(),
                 narration_rules: String::new(),
                 visual_rules: String::new(),
+                caption_rules: String::new(),
                 language: "Indonesia".to_string(),
                 aspect: crate::model::Aspect::Landscape,
                 voice_id: String::new(),

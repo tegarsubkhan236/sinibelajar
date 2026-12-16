@@ -21,6 +21,16 @@ export interface Workspace {
   lemo_style: string;
 }
 
+export type LibraryState = "missing" | "ready" | "outdated";
+
+export interface LemoStatus {
+  tools: ToolStatus[];
+  library: LibraryState;
+  deps: boolean;
+  ready: boolean;
+  home: string;
+}
+
 export interface StepState {
   status: StepStatus;
   error: string | null;
@@ -263,6 +273,7 @@ export const api = {
       fishKey: fish_key,
     }),
   checkTools: () => invoke<ToolStatus[]>("check_tools"),
+  getLemoStatus: () => invoke<LemoStatus>("get_lemo_status"),
 };
 
 export function onJobProgress(cb: (e: JobProgress) => void): Promise<UnlistenFn> {

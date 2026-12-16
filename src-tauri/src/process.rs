@@ -152,6 +152,23 @@ pub struct ToolStatus {
     pub hint: String,
 }
 
+/// stdout and stderr (trimmed) of `program arg`, or `None` when it cannot be started.
+/// The exit code does not matter: some tools print their version and exit non-zero.
+pub fn output_of(program: &str, arg: &str) -> Option<String> {
+    output_of_args(program, &[arg])
+}
+
+pub fn output_of_args(program: &str, args: &[&str]) -> Option<String> {
+    let out = command(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let mut text = String::from_utf8_lossy(&out.stdout).to_string();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    Some(text.trim().to_string())
+}
+
 fn responds(program: &str, arg: &str) -> bool {
     command(program)
         .arg(arg)

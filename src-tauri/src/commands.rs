@@ -423,6 +423,12 @@ pub struct StyleInfo {
     pub summary: String,
 }
 
+/// Can this computer run Lemo mode? Runs several short probes, so it stays off the main thread.
+#[tauri::command(async)]
+pub fn get_lemo_status(state: State<'_, AppState>) -> crate::lemo::LemoStatus {
+    crate::lemo::status(&crate::lemo::home(&state.settings_path))
+}
+
 #[tauri::command]
 pub fn list_styles() -> Vec<StyleInfo> {
     crate::styles::all()

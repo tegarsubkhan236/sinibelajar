@@ -6,6 +6,7 @@ mod export;
 mod fish;
 mod jobs;
 mod learn;
+mod lemo;
 mod model;
 mod narration;
 mod pipeline;
@@ -58,6 +59,7 @@ pub fn run() {
             commands::list_styles,
             commands::save_settings,
             commands::check_tools,
+            commands::get_lemo_status,
             commands::list_voices,
             commands::save_caption,
             commands::save_upload_options,

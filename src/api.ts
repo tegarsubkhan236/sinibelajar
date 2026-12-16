@@ -48,6 +48,8 @@ export interface ProjectView {
   video_version: number | null;
   final_version: number | null;
   thumbnail_version: number | null;
+  /** Uploading again updates the video on YouTube instead of adding a new one. */
+  upload_updates: boolean;
   caption: CaptionFile | null;
   upload_options: UploadOptions;
   youtube_video: Uploaded | null;

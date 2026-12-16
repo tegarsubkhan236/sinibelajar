@@ -151,7 +151,10 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
     if (
       step === "upload" &&
       view?.youtube_video &&
-      !window.confirm("Video ini sudah pernah diunggah. Mengunggah lagi membuat video baru di channel. Lanjutkan?")
+      !view.upload_updates &&
+      !window.confirm(
+        "Videonya sudah dibuat ulang sejak diunggah, dan YouTube tidak bisa mengganti isi video. Ini akan menjadi video baru di channel; video lama tetap ada sampai Anda menghapusnya di YouTube Studio. Lanjutkan?",
+      )
     ) {
       return false;
     }
@@ -241,7 +244,13 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
               progress={running ? job : null}
               error={state.error}
               runLabel={copy.run}
-              rerunLabel={copy.rerun}
+              rerunLabel={
+                step === "upload"
+                  ? view.upload_updates
+                    ? "Perbarui di YouTube"
+                    : "Unggah video baru"
+                  : copy.rerun
+              }
               runDisabledReason={
                 step === "narration" && !prompt.trim() ? "Tulis prompt dulu" : undefined
               }
@@ -277,6 +286,7 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                 <UploadPanel
                   options={view.upload_options}
                   uploaded={view.youtube_video}
+                  updates={view.upload_updates}
                   onExport={() => api.exportPackage(ws, id)}
                   onSave={async (options) => {
                     await api.saveUploadOptions(ws, id, options);

@@ -30,12 +30,14 @@ function toUtc(local: string): string | null {
 interface Props {
   options: UploadOptions;
   uploaded: Uploaded | null;
+  /** The next upload updates `uploaded` instead of adding a video. */
+  updates: boolean;
   onSave: (options: UploadOptions) => Promise<void>;
   /** Copies video and caption into the export folder; returns the video path. */
   onExport: () => Promise<string>;
 }
 
-export function UploadPanel({ options, uploaded, onSave, onExport }: Props) {
+export function UploadPanel({ options, uploaded, updates, onSave, onExport }: Props) {
   const [mode, setMode] = useState<Mode>(options.publish_at ? "schedule" : options.privacy);
   const [when, setWhen] = useState(toLocalInput(options.publish_at));
   const [synthetic, setSynthetic] = useState(options.synthetic);
@@ -162,7 +164,11 @@ export function UploadPanel({ options, uploaded, onSave, onExport }: Props) {
       )}
       <p className="hint">
         Memakai caption gaya yang sedang dipilih. Proyek API Google yang belum diaudit bisa dipaksa
-        YouTube menjadi Pribadi. Mengunggah lagi membuat video baru, bukan mengganti yang lama.
+        YouTube menjadi Pribadi.{" "}
+        {uploaded &&
+          (updates
+            ? "Video ini sudah ada di YouTube: tombol di atas hanya memperbarui judul, deskripsi, pengaturan, dan thumbnail, tanpa video baru."
+            : "Video dibuat ulang sejak diunggah. YouTube tidak bisa mengganti isi video, jadi unggahan berikutnya menjadi video baru.")}
       </p>
     </div>
   );

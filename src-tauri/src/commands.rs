@@ -34,6 +34,8 @@ pub struct ProjectView {
     /// Same, for `final.mp4`.
     pub final_version: Option<u64>,
     pub thumbnail_version: Option<u64>,
+    /// Uploading again would update the video on YouTube instead of adding a new one.
+    pub upload_updates: bool,
     pub caption: Option<CaptionFile>,
     /// The user's choices for the next upload (private unless they chose otherwise).
     pub upload_options: UploadOptions,
@@ -88,6 +90,7 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
         video_version: file_version(&dir.join("video.mp4")),
         final_version: file_version(&dir.join(combine::FINAL_FILE)),
         thumbnail_version: file_version(&crate::thumbnail::path(&dir)),
+        upload_updates: upload::update_target(&dir).is_some(),
         caption: Store::read_json::<CaptionFile>(&dir.join(caption::FILE)).ok(),
         upload_options: upload::load_options_or_default(&dir),
         youtube_video: upload::load_result(&dir),

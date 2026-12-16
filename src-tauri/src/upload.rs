@@ -400,6 +400,50 @@ pub fn upload_file(
     }
 }
 
+// ---- updating a video that is already online ----
+
+/// The earlier upload of this project, when its video file is still the one YouTube has.
+/// YouTube cannot swap the file of a video, only its text, so a video made again (final.mp4
+/// newer than the upload) is not a target: it has to be uploaded as a new video.
+pub fn update_target(dir: &Path) -> Option<Uploaded> {
+    let previous = load_result(dir)?;
+    let modified = std::fs::metadata(dir.join(combine::FINAL_FILE))
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    (modified <= previous.uploaded_at).then_some(previous)
+}
+
+/// `videos.update`: sends title, description, tags and settings again for `video_id`.
+/// Ok(false) means the video is gone from YouTube (deleted in Studio).
+pub fn update_video(
+    ep: &Endpoints,
+    token: &str,
+    video_id: &str,
+    metadata: &Value,
+) -> Result<bool, String> {
+    let mut body = metadata.clone();
+    body["id"] = json!(video_id);
+    let mut response = agent()
+        .put(&ep.videos)
+        .query("part", "snippet,status")
+        .header("Authorization", format!("Bearer {token}"))
+        .send_json(&body)
+        .map_err(|e| format!("Tidak bisa terhubung ke YouTube: {e}"))?;
+    let status = response.status().as_u16();
+    if status == 200 {
+        return Ok(true);
+    }
+    let answer: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+    if status == 404 || answer["error"]["errors"][0]["reason"] == "videoNotFound" {
+        return Ok(false);
+    }
+    Err(explain_api(status, &answer))
+}
+
 // ---- thumbnail ----
 
 /// Gives the video its picture. Best effort: the video is already online, so a failure is
@@ -487,6 +531,37 @@ pub fn run_with(
     let opts = load_options(&dir);
     validate_options(&opts, now)?;
 
+    let privacy = if opts.publish_at.is_some() {
+        Privacy::Private
+    } else {
+        opts.privacy
+    };
+    if let Some(previous) = update_target(&dir) {
+        (ctx.progress)(0.1, "Memperbarui video di YouTube…");
+        if update_video(
+            ep,
+            token,
+            &previous.video_id,
+            &build_metadata(option, &opts),
+        )? {
+            (ctx.progress)(0.7, "Memasang thumbnail…");
+            let thumbnail_note = send_thumbnail(ep, token, &dir, &previous.video_id).err();
+            Store::write_json(
+                &dir.join(RESULT_FILE),
+                &Uploaded {
+                    title: option.title.trim().to_string(),
+                    privacy,
+                    publish_at: opts.publish_at.clone(),
+                    thumbnail_note,
+                    ..previous
+                },
+            )?;
+            (ctx.progress)(1.0, "Video diperbarui");
+            return Ok(());
+        }
+        // Deleted on YouTube: there is nothing to update, so it goes up as a new video.
+    }
+
     let size = std::fs::metadata(&video)
         .map_err(|e| format!("Gagal membaca video akhir: {e}"))?
         .len();
@@ -517,11 +592,7 @@ pub fn run_with(
         url: format!("https://www.youtube.com/watch?v={video_id}"),
         video_id,
         title: option.title.trim().to_string(),
-        privacy: if opts.publish_at.is_some() {
-            Privacy::Private
-        } else {
-            opts.privacy
-        },
+        privacy,
         publish_at: opts.publish_at.clone(),
         uploaded_at: now,
     };
@@ -1131,5 +1202,122 @@ mod tests {
         };
         let err = set_thumbnail(&ep, "T", "v", &[1]).unwrap_err();
         assert!(err.contains("Verifikasi channel"), "{err}");
+    }
+
+    // ---- uploading again ----
+
+    fn already_online(store: &Store, ws: &str, id: &str, uploaded_at: u64) -> std::path::PathBuf {
+        let pdir = store.project_dir(ws, id).unwrap();
+        big_file(&pdir, 1000);
+        let mut edited = option();
+        edited.title = "Judul yang diperbaiki".to_string();
+        Store::write_json(
+            &pdir.join(caption::FILE),
+            &CaptionFile {
+                options: vec![edited],
+                chosen: 0,
+            },
+        )
+        .unwrap();
+        Store::write_json(
+            &pdir.join(RESULT_FILE),
+            &Uploaded {
+                video_id: "OLD1".to_string(),
+                url: "https://www.youtube.com/watch?v=OLD1".to_string(),
+                title: "Judul lama".to_string(),
+                privacy: Privacy::Private,
+                publish_at: None,
+                uploaded_at,
+                thumbnail_note: None,
+            },
+        )
+        .unwrap();
+        pdir
+    }
+
+    /// Counts calls: (uploads started, updates received with their body).
+    type Seen = Arc<Mutex<(u32, Vec<Value>)>>;
+
+    fn pretend_update(seen: Seen, update_status: u16) -> Endpoints {
+        let base = serve(Arc::new(move |method, path, head, body| {
+            if method == "POST" && path.starts_with("/upload") {
+                seen.lock().unwrap().0 += 1;
+                return Reply::new(500, "{}");
+            }
+            if method == "PUT" && path.starts_with("/videos") {
+                assert!(head.contains("Bearer TOKEN"));
+                assert!(path.contains("part=snippet"), "{path}");
+                seen.lock()
+                    .unwrap()
+                    .1
+                    .push(serde_json::from_slice(body).unwrap());
+                return Reply::new(update_status, "{}");
+            }
+            Reply::new(404, "{}")
+        }));
+        Endpoints {
+            videos: format!("{base}/videos"),
+            thumbnails: format!("{base}/thumbnails"),
+            upload: format!("{base}/upload"),
+            ..Endpoints::default()
+        }
+    }
+
+    #[test]
+    fn upload_again_with_the_same_video_updates_it_instead_of_adding_a_copy() {
+        let (_dir, store, ws, id) = project();
+        let pdir = already_online(&store, &ws, &id, u64::MAX / 2);
+        assert!(update_target(&pdir).is_some());
+
+        let seen: Seen = Arc::default();
+        go(&store, &ws, &id, &pretend_update(seen.clone(), 200)).unwrap();
+
+        let (uploads, updates) = seen.lock().unwrap().clone();
+        assert_eq!(uploads, 0, "no second video");
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0]["id"], "OLD1");
+        assert_eq!(updates[0]["snippet"]["title"], "Judul yang diperbaiki");
+        let done = load_result(&pdir).unwrap();
+        assert_eq!(done.video_id, "OLD1", "still the same video");
+        assert_eq!(done.title, "Judul yang diperbaiki");
+        assert_eq!(
+            done.uploaded_at,
+            u64::MAX / 2,
+            "the file on YouTube is as old as before"
+        );
+    }
+
+    #[test]
+    fn a_video_made_again_since_the_upload_is_not_updatable() {
+        let (_dir, store, ws, id) = project();
+        // Uploaded long before final.mp4 was last written.
+        let pdir = already_online(&store, &ws, &id, 1);
+        assert!(update_target(&pdir).is_none());
+    }
+
+    #[test]
+    fn a_video_deleted_on_youtube_goes_up_as_a_new_one() {
+        let (_dir, store, ws, id) = project();
+        let pdir = already_online(&store, &ws, &id, u64::MAX / 2);
+        // pretend_youtube answers 404 to the update and accepts a fresh upload.
+        let st = state(vec![]);
+        go(&store, &ws, &id, &pretend_youtube(st.clone())).unwrap();
+        assert_eq!(load_result(&pdir).unwrap().video_id, "VID123");
+        assert!(!st.received.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_refused_update_is_an_error_and_keeps_the_old_record() {
+        let (_dir, store, ws, id) = project();
+        let pdir = already_online(&store, &ws, &id, u64::MAX / 2);
+        let seen: Seen = Arc::default();
+        let err = go(&store, &ws, &id, &pretend_update(seen.clone(), 400)).unwrap_err();
+        assert!(err.contains("400"), "{err}");
+        assert_eq!(
+            seen.lock().unwrap().0,
+            0,
+            "a refusal must not start a new upload"
+        );
+        assert_eq!(load_result(&pdir).unwrap().title, "Judul lama");
     }
 }

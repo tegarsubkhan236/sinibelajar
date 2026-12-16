@@ -42,6 +42,10 @@ Tombol **Channel** di bagian atas menampilkan video yang diunggah dari aplikasi 
 
 Setelah minimal tiga video punya angka (tekan **Segarkan** di halaman Channel), judul dan hook dari tiga video yang paling banyak ditonton ditambahkan ke prompt narasi dan caption sebagai contoh gaya. Halaman Channel menampilkan contoh yang sedang dipakai. Matikan di **Pengaturan** bila tidak diinginkan. Dengan hanya beberapa video, angka tayangan masih banyak dipengaruhi kebetulan, jadi anggap ini petunjuk, bukan aturan.
 
+## Unggah ulang
+
+Kalau videonya belum berubah sejak diunggah, tombol di langkah Unggah menjadi **Perbarui di YouTube**: judul, deskripsi, hashtag, pengaturan, dan thumbnail diperbarui pada video yang sama, tanpa duplikat (memakai 50 unit kuota). Kalau video dibuat ulang, YouTube tidak bisa mengganti isinya, jadi tombolnya menjadi **Unggah video baru** dan video lama harus dihapus sendiri di YouTube Studio.
+
 ## Antrean dan ekspor
 
 - **Jalankan semua** di halaman project menjalankan narasi sampai caption berurutan. Antrean berhenti bila ada langkah yang gagal atau dibatalkan. Langkah Unggah tetap Anda tekan sendiri.

@@ -52,6 +52,34 @@ export interface ProjectView {
   youtube_video: Uploaded | null;
 }
 
+export interface VideoStats {
+  views: number;
+  likes: number | null;
+  comments: number | null;
+  /** Real status on YouTube. */
+  privacy: string;
+}
+
+export interface ChannelRow {
+  workspace: string;
+  workspace_name: string;
+  project: string;
+  project_name: string;
+  video_id: string;
+  url: string;
+  title: string;
+  /** Unix seconds. */
+  uploaded_at: number;
+  publish_at: string | null;
+  stats: VideoStats | null;
+  missing: boolean;
+}
+
+export interface ChannelReport {
+  fetched_at: number | null;
+  rows: ChannelRow[];
+}
+
 export type Privacy = "private" | "unlisted" | "public";
 
 export interface UploadOptions {
@@ -150,6 +178,8 @@ export const api = {
     invoke<YoutubeStatus>("save_youtube_client", { clientId, clientSecret }),
   connectYoutube: () => invoke<YoutubeChannel>("connect_youtube"),
   disconnectYoutube: () => invoke<YoutubeStatus>("disconnect_youtube"),
+  listChannelVideos: () => invoke<ChannelReport>("list_channel_videos"),
+  refreshChannelVideos: () => invoke<ChannelReport>("refresh_channel_videos"),
   saveUploadOptions: (workspace: string, project: string, options: UploadOptions) =>
     invoke<UploadOptions>("save_upload_options", { workspace, project, options }),
   saveCaption: (workspace: string, project: string, caption: CaptionFile) =>

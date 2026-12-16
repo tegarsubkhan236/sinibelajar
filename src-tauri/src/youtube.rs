@@ -28,6 +28,8 @@ pub struct Endpoints {
     pub auth: String,
     pub token: String,
     pub channels: String,
+    /// `videos.list`, for the numbers of uploaded videos.
+    pub videos: String,
     pub revoke: String,
     /// Start of a resumable video upload.
     pub upload: String,
@@ -39,6 +41,7 @@ impl Default for Endpoints {
             auth: "https://accounts.google.com/o/oauth2/v2/auth".to_string(),
             token: "https://oauth2.googleapis.com/token".to_string(),
             channels: "https://www.googleapis.com/youtube/v3/channels".to_string(),
+            videos: "https://www.googleapis.com/youtube/v3/videos".to_string(),
             revoke: "https://oauth2.googleapis.com/revoke".to_string(),
             upload: "https://www.googleapis.com/upload/youtube/v3/videos".to_string(),
         }
@@ -227,7 +230,7 @@ fn wait_for_callback(
 
 // ---- talking to Google ----
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(30)))
@@ -574,6 +577,7 @@ mod tests {
             channels: format!("{base}/channels"),
             revoke: format!("{base}/revoke"),
             upload: format!("{base}/upload"),
+            videos: format!("{base}/videos"),
         }
     }
 

@@ -1,0 +1,140 @@
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { useCallback, useEffect, useState } from "react";
+import { api, errorText, type ChannelReport, type ChannelRow } from "../api";
+import type { Go } from "../App";
+
+const PRIVACY: Record<string, string> = {
+  public: "Publik",
+  unlisted: "Tidak publik",
+  private: "Pribadi",
+};
+
+const nf = new Intl.NumberFormat("id-ID");
+
+function count(n: number | null | undefined): string {
+  return n === null || n === undefined ? "–" : nf.format(n);
+}
+
+function when(secs: number): string {
+  return new Date(secs * 1000).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Rows with the most views get the highlight; needs at least two videos with views. */
+function bestId(rows: ChannelRow[]): string | null {
+  const seen = rows.filter((r) => r.stats && r.stats.views > 0);
+  if (seen.length < 2) return null;
+  return seen.reduce((a, b) => (b.stats!.views > a.stats!.views ? b : a)).video_id;
+}
+
+export function ChannelPage({ go }: { go: Go }) {
+  const [report, setReport] = useState<ChannelReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.listChannelVideos().then(setReport, (e) => setError(errorText(e)));
+  }, []);
+
+  const refresh = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setReport(await api.refreshChannelVideos());
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const best = report ? bestId(report.rows) : null;
+
+  return (
+    <>
+      <nav className="crumbs" aria-label="Lokasi">
+        <button className="crumb" onClick={() => go({ page: "library" })}>
+          Perpustakaan
+        </button>
+      </nav>
+      <h1>Channel</h1>
+      <p className="muted">
+        Video yang diunggah dari aplikasi ini. Angka diambil dari YouTube saat Anda menekan Segarkan.
+      </p>
+
+      <div className="caption-actions">
+        <button className="btn btn-primary" disabled={busy} onClick={() => void refresh()}>
+          {busy ? "Mengambil…" : "Segarkan"}
+        </button>
+        {report?.fetched_at ? (
+          <span className="muted">Terakhir diperbarui {when(report.fetched_at)}</span>
+        ) : (
+          <span className="muted">Belum pernah diambil</span>
+        )}
+      </div>
+
+      {error && (
+        <p className="step-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {report && report.rows.length === 0 && (
+        <p className="notice">
+          Belum ada video yang diunggah. Selesaikan langkah Unggah di sebuah project, lalu kembali ke sini.
+        </p>
+      )}
+
+      {report && report.rows.length > 0 && (
+        <div className="table-wrap">
+          <table className="channel-table">
+            <thead>
+              <tr>
+                <th>Video</th>
+                <th className="num">Tayangan</th>
+                <th className="num">Suka</th>
+                <th className="num">Komentar</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.rows.map((r) => (
+                <tr key={r.video_id} className={r.video_id === best ? "best" : undefined}>
+                  <td>
+                    <button
+                      className="link"
+                      onClick={() => go({ page: "project", ws: r.workspace, project: r.project })}
+                    >
+                      {r.title}
+                    </button>
+                    <small>
+                      {r.project_name} · diunggah {when(r.uploaded_at)}
+                    </small>
+                    {r.video_id === best && <small className="best-tag">Paling banyak ditonton</small>}
+                  </td>
+                  <td className="num">{count(r.stats?.views)}</td>
+                  <td className="num">{count(r.stats?.likes)}</td>
+                  <td className="num">{count(r.stats?.comments)}</td>
+                  <td>
+                    {r.missing
+                      ? "Tidak ditemukan di YouTube"
+                      : r.stats
+                        ? r.publish_at && r.stats.privacy === "private"
+                          ? `Terjadwal ${when(Date.parse(r.publish_at) / 1000)}`
+                          : (PRIVACY[r.stats.privacy] ?? r.stats.privacy)
+                        : "–"}
+                    <button
+                      className="link"
+                      onClick={() => void openUrl(r.url).catch((e) => setError(errorText(e)))}
+                    >
+                      Buka
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}

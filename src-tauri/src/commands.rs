@@ -6,6 +6,7 @@ use crate::model::{AudioTrack, Project, Scene, Step, Workspace};
 use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
 use crate::settings::{self, Settings};
+use crate::stats;
 use crate::store::Store;
 use crate::upload::{self, UploadOptions, Uploaded};
 use crate::youtube::{self, Channel, Client, Endpoints};
@@ -567,4 +568,27 @@ mod tests {
         let view = project_view(&store, &ws, &id).unwrap();
         assert!(view.video_version.is_some_and(|v| v > 0));
     }
+}
+
+fn stats_cache_path(state: &AppState) -> PathBuf {
+    state.settings_path.with_file_name("youtube-stats.json")
+}
+
+/// Uploaded videos with the numbers from the last refresh. No network.
+#[tauri::command]
+pub fn list_channel_videos(state: State<'_, AppState>) -> Result<stats::Report, String> {
+    let cache = stats::load_cache(&stats_cache_path(&state));
+    stats::report(&state.store, &cache)
+}
+
+/// Asks YouTube for fresh numbers, keeps them for next time and returns the report.
+#[tauri::command]
+pub async fn refresh_channel_videos(app: AppHandle) -> Result<stats::Report, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        stats::refresh(&state.store, &stats_cache_path(&state))
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r)
 }

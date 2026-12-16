@@ -775,6 +775,7 @@ mod tests {
             channels: String::new(),
             revoke: String::new(),
             upload: format!("{base}/upload"),
+            videos: format!("{base}/videos"),
         }
     }
 

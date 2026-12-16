@@ -8,6 +8,7 @@ import {
   type ToolStatus,
 } from "./api";
 import { SettingsDialog } from "./components/SettingsDialog";
+import { ChannelPage } from "./pages/ChannelPage";
 import { Library } from "./pages/Library";
 import { ProjectPage } from "./pages/ProjectPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
@@ -15,6 +16,7 @@ import "./App.css";
 
 export type View =
   | { page: "library" }
+  | { page: "channel" }
   | { page: "workspace"; ws: string }
   | { page: "project"; ws: string; project: string };
 
@@ -73,9 +75,14 @@ function App() {
         <button className="wordmark" onClick={() => setView({ page: "library" })}>
           SiniBelajar
         </button>
-        <button className="btn btn-quiet" onClick={() => setSettingsOpen(true)}>
-          Pengaturan
-        </button>
+        <div className="topbar-actions">
+          <button className="btn btn-quiet" onClick={() => setView({ page: "channel" })}>
+            Channel
+          </button>
+          <button className="btn btn-quiet" onClick={() => setSettingsOpen(true)}>
+            Pengaturan
+          </button>
+        </div>
       </header>
 
       {missing.length > 0 && (
@@ -87,6 +94,7 @@ function App() {
 
       <main className="page">
         {view.page === "library" && <Library go={setView} />}
+        {view.page === "channel" && <ChannelPage go={setView} />}
         {view.page === "workspace" && <WorkspacePage key={view.ws} ws={view.ws} go={setView} />}
         {view.page === "project" && (
           <ProjectPage

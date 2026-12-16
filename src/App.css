@@ -780,3 +780,59 @@ textarea {
   color: var(--ink-soft);
   font-size: 0.9em;
 }
+
+/* Channel page */
+
+.topbar-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.table-wrap {
+  margin-top: 16px;
+  overflow-x: auto;
+}
+
+.channel-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.channel-table th,
+.channel-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.channel-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.channel-table small {
+  display: block;
+  color: var(--ink-soft);
+}
+
+.channel-table tr.best {
+  background: color-mix(in srgb, var(--pencil) 22%, transparent);
+}
+
+.channel-table .best-tag {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.channel-table .link {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}

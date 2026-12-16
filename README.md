@@ -34,6 +34,10 @@ Dibuat sekali, gratis, sekitar 15 menit:
 
 Selama aplikasi Google berstatus Testing, login berlaku sekitar 7 hari lalu perlu dihubungkan lagi. Video yang diunggah lewat API dari proyek yang belum diaudit Google dapat dibatasi ke Private oleh YouTube, apa pun pilihan Anda di aplikasi, sampai proyek itu lolos [audit kepatuhan](https://developers.google.com/youtube/v3/guides/quota_and_compliance_audits). Satu unggahan memakai kuota API harian (bawaan 10.000 unit).
 
+## Memantau video
+
+Tombol **Channel** di bagian atas menampilkan video yang diunggah dari aplikasi ini beserta tayangan, suka, dan komentarnya. Tekan **Segarkan** untuk mengambil angka terbaru dari YouTube; angka terakhir tetap tersimpan untuk dilihat tanpa internet. Video dengan tayangan terbanyak diberi warna.
+
 ## Menjalankan
 
 ```sh

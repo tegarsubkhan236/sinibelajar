@@ -259,7 +259,6 @@ mod tests {
         assert!(outside.join("secret.txt").exists() || !base.exists());
     }
 
-
     #[test]
     fn parse_reply_reads_structured_output() {
         let stdout = r#"{"type":"result","is_error":false,"result":"{\"a\":1}","structured_output":{"scenes":[{"title":"t"}]}}"#;

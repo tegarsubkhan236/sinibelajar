@@ -9,6 +9,7 @@ mod learn;
 mod lemo;
 mod lemo_conform;
 mod lemo_prompt;
+mod lemo_run;
 mod model;
 mod narration;
 mod pipeline;

@@ -74,3 +74,39 @@ test("render joins scenes into one silent 720p video", SLOW, async () => {
   assert.ok(Math.abs(seconds - 4) < 0.1, `duration ${seconds}`);
   assert.equal(probe(["-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0"]), "");
 });
+
+const DOT = { id: "a1b2c3d4e5f6", file: fixture("lottie-dot.json"), loops: true };
+
+test("check with an asset reports which assets the scene used", SLOW, async () => {
+  const r = await runRenderer("check", {
+    scenes: [{ file: fixture("with-asset.tsx"), title: "T", narration: "N", durationInFrames: 60 }],
+    assets: [DOT],
+  });
+  assert.equal(r.code, 0, JSON.stringify(r.last));
+  assert.deepEqual(r.last, { type: "done", assets: [DOT.id] });
+});
+
+test("check rejects an asset the job does not carry", SLOW, async () => {
+  const r = await runRenderer("check", {
+    scenes: [{ file: fixture("with-asset.tsx"), title: "T", narration: "N", durationInFrames: 60 }],
+  });
+  assert.equal(r.code, 1);
+  assert.match(r.last.message, /pustaka aset kosong/);
+});
+
+test("render with a Lottie asset makes a video with every frame", SLOW, async () => {
+  const r = await runRenderer("render", {
+    scenes: [
+      { file: fixture("with-asset.tsx"), title: "Satu", narration: "N", durationInFrames: 75 },
+      { file: null, title: "Dua", narration: "N", durationInFrames: 30 },
+    ],
+    assets: [DOT],
+  });
+  assert.equal(r.code, 0, JSON.stringify(r.last));
+  const frames = spawnSync(
+    "ffprobe",
+    ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", r.output],
+    { encoding: "utf8" },
+  ).stdout.trim().replace(/,+$/, "");
+  assert.equal(frames, "105");
+});

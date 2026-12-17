@@ -142,6 +142,12 @@ pub struct Project {
     /// Indexes of scenes rendered with the fallback template.
     #[serde(default)]
     pub fallback_scenes: Vec<usize>,
+    /// Ids of the Lottie assets each scene of the last Remotion video placed.
+    #[serde(default)]
+    pub scene_assets: Vec<Vec<String>>,
+    /// What happened with the Lottie assets in the last video step, shown on the step card.
+    #[serde(default)]
+    pub lottie_note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,4 +1,5 @@
-//! Step 4: lays the scene audio under the silent video and writes final.mp4.
+//! Step 4: lays the scene audio under the silent video and writes final.mp4. A film without a
+//! voice (Lemo) has no step 4; [`voiceless_final`] writes its final.mp4 from the video step.
 //! Also holds the ffprobe helper the audio step uses.
 
 use crate::jobs::JobCtx;
@@ -163,6 +164,38 @@ pub fn run(store: &Store, ws: &str, id: &str, ctx: &JobCtx) -> Result<(), String
     Ok(())
 }
 
+/// The final video of a film without a voice (a Lemo workspace): `video.mp4` with the film's
+/// sound effects (`sfx.wav`) as its sound when there are any, else `video.mp4` as it is.
+/// Replaces `final.mp4` only on success.
+pub fn voiceless_final(dir: &Path, ctx: &JobCtx) -> Result<(), String> {
+    let video = dir.join("video.mp4");
+    let sfx = dir.join(SFX_FILE);
+    let part = dir.join("final.part.mp4");
+    let _ = fs::remove_file(&part);
+    if sfx.is_file() {
+        let mut cmd = process::command("ffmpeg");
+        cmd.args(["-y", "-loglevel", "error", "-i"])
+            .arg(&video)
+            .arg("-i")
+            .arg(&sfx)
+            .args(["-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"])
+            .args(["-af", MIX_LIMIT, "-shortest", "-movflags", "+faststart"])
+            .arg(&part);
+        if let Err(e) = process::run(cmd, None, &ctx.cancel, Duration::from_secs(600), &mut |_| {}) {
+            let _ = fs::remove_file(&part);
+            return Err(e);
+        }
+    } else {
+        fs::copy(&video, &part).map_err(|e| format!("Gagal menyalin video: {e}"))?;
+    }
+    let out = dir.join(FINAL_FILE);
+    let _ = fs::remove_file(&out);
+    fs::rename(&part, &out).map_err(|e| format!("Gagal menyimpan video akhir: {e}"))
+}
+
+#[cfg(test)]
+pub(crate) use tests::streams as stream_kinds;
+
 /// Length of an audio file in seconds, read with ffprobe.
 pub fn probe_duration(file: &Path) -> Result<f64, String> {
     let mut cmd = process::command("ffprobe");
@@ -243,7 +276,7 @@ mod tests {
         assert!(ok);
     }
 
-    fn streams(path: &Path) -> Vec<String> {
+    pub(crate) fn streams(path: &Path) -> Vec<String> {
         let mut cmd = crate::process::command("ffprobe");
         cmd.args([
             "-v",

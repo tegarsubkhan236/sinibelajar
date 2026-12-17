@@ -318,7 +318,8 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
         <table className="table table-compact">
           <tbody>
             {projects.map((p) => {
-              const status = projectStatus(p, null);
+              const voiceless = saved?.video_engine === "lemo";
+              const status = projectStatus(p, null, voiceless);
               return (
                 <tr key={p.id}>
                   <td className="cell-name">
@@ -329,8 +330,10 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
                     >
                       {p.name}
                     </button>
-                    <PipelineDots cells={pipelineCells(p, null)} />
-                    <small className="muted">{stepsDone(p)} dari 6 langkah selesai</small>
+                    <PipelineDots cells={pipelineCells(p, null, voiceless)} />
+                    <small className="muted">
+                      {stepsDone(p, voiceless)} dari {voiceless ? 4 : 6} langkah selesai
+                    </small>
                   </td>
                   <td className="cell-status">
                     <StatusPill tone={status.tone}>{status.label}</StatusPill>

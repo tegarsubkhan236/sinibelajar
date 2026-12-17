@@ -1574,3 +1574,19 @@ button.link {
   margin: 12px 0;
   max-width: 420px;
 }
+
+/* Steps a voiceless (Lemo) project does not use */
+
+.dots .dot-skip {
+  background: transparent;
+  outline: 1px dashed var(--line);
+  outline-offset: -1px;
+}
+
+.stepper-item.cell-skip {
+  opacity: 0.45;
+}
+
+.stepper-item.cell-skip .stepper-dot {
+  border-style: dashed;
+}

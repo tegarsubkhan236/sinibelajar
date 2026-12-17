@@ -176,10 +176,15 @@ pub fn run_with(
     let dir = store.project_dir(ws, id)?;
     let narration: NarrationFile = Store::read_json(&dir.join(narration::FILE))
         .map_err(|_| "Narasi belum dibuat. Buat narasi dulu.".to_string())?;
-    let total_secs = Store::read_json::<Vec<AudioTrack>>(&dir.join(tts::AUDIO_FILE))
-        .ok()
-        .map(|t| t.iter().map(|a| a.duration_secs).sum::<f64>())
-        .filter(|s| *s > 0.0);
+    // A film without a voice (Lemo) has no audio: its length is the final video's.
+    let total_secs = if workspace.uses_lemo() {
+        crate::combine::probe_duration(&dir.join(crate::combine::FINAL_FILE)).ok()
+    } else {
+        Store::read_json::<Vec<AudioTrack>>(&dir.join(tts::AUDIO_FILE))
+            .ok()
+            .map(|t| t.iter().map(|a| a.duration_secs).sum::<f64>())
+    }
+    .filter(|s| *s > 0.0);
 
     let mut previous: Option<String> = None;
     let mut last_error = String::new();
@@ -431,6 +436,39 @@ mod tests {
         assert_eq!(file.options.len(), 3);
         assert_eq!(file.chosen, 0);
         assert_eq!(file.options[0].hashtags, vec!["#IPA", "#belajar"]);
+    }
+
+    #[test]
+    fn a_voiceless_lemo_video_takes_its_length_from_the_final_video() {
+        let (_dir, store, ws, id) = setup(true);
+        let mut w = store.load_workspace(&ws).unwrap();
+        w.video_engine = "lemo".to_string();
+        store.save_workspace(w).unwrap();
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        // Audio left over from when the workspace used Remotion must not count.
+        Store::write_json(
+            &pdir.join(tts::AUDIO_FILE),
+            &vec![AudioTrack { file: "a.mp3".into(), duration_secs: 99.0 }],
+        )
+        .unwrap();
+        let made = crate::process::command("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=30:duration=4"])
+            .args(["-pix_fmt", "yuv420p"])
+            .arg(pdir.join(crate::combine::FINAL_FILE))
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !made {
+            eprintln!("ffmpeg not available; skipping");
+            return;
+        }
+        let seen = RefCell::new(String::new());
+        run_with(&store, &ws, &id, &ctx(), |input| {
+            *seen.borrow_mut() = input.to_string();
+            Ok(good_reply())
+        })
+        .unwrap();
+        assert!(seen.borrow().contains("Durasi video: 4 detik"), "{}", seen.borrow());
     }
 
     #[test]

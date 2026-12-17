@@ -17,7 +17,7 @@ import { LemoConfirm } from "../components/LemoConfirm";
 import { StepCard } from "../components/StepCard";
 import { Stepper } from "../components/Stepper";
 import { UploadPanel } from "../components/UploadPanel";
-import { formatDuration, initialStep, pipelineCells, previewFile } from "../lib/pipeline";
+import { formatDuration, initialStep, pipelineCells, previewFile, usedSteps } from "../lib/pipeline";
 
 const COPY: Record<Step, { title: string; hint: string; run: string; rerun: string }> = {
   narration: {
@@ -134,11 +134,8 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
   // never chained: the queue stops before it (video still empty) or skips it (video exists).
   function autoSteps(v: ProjectView): Step[] {
     if (v.video_engine !== "lemo") return AUTO;
-    const withoutVideo = AUTO.filter((x) => x !== "video");
-    // Also stop at a stale video: combining the old film with new audio would desync them.
-    return v.project.steps.video.status !== "done"
-      ? withoutVideo.filter((x) => x === "narration" || x === "audio")
-      : withoutVideo;
+    // A Lemo film has no voice, so no audio and no combine step either.
+    return v.project.steps.video.status !== "done" ? ["narration"] : ["narration", "caption"];
   }
 
   // "Jalankan semua": each time the project reloads after a step, start the next one that is
@@ -220,8 +217,8 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
   }
 
   const { project, scenes } = view;
-  const current: Step = sel ?? initialStep(project, runningStep);
-  const preview = previewFile(project, { final: view.final_version, video: view.video_version });
+  const current: Step = sel ?? initialStep(project, runningStep, isLemo);
+  const preview = previewFile(project, { final: view.final_version, video: view.video_version }, isLemo);
   const previewVersion = preview === "final" ? view.final_version : view.video_version;
   const audioSecs = view.audio.reduce((n, t) => n + t.duration_secs, 0);
   const poster =
@@ -267,12 +264,12 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
           "Jalankan semua": narasi sampai caption berurutan tanpa menunggu. Berhenti bila ada langkah
           gagal. Unggah tetap Anda tekan sendiri.
           {isLemo &&
-            " Video Lemo dijalankan sendiri (mahal dan lama); antrean berhenti sebelum video yang belum dibuat atau sudah usang."}
+            " Mesin Lemo tidak memakai suara, jadi langkah suara dan gabung dilewati. Video Lemo dijalankan sendiri (mahal dan lama); antrean berhenti sebelum video yang belum dibuat atau sudah usang."}
         </p>
       )}
 
       <Stepper
-        cells={pipelineCells(project, runningStep)}
+        cells={pipelineCells(project, runningStep, isLemo)}
         selected={current}
         onSelect={setSel}
       />
@@ -282,19 +279,28 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
         {STEPS.map((step, i) => {
           if (step !== current) return null;
           const state = project.steps[step];
-          // Mirrors pipeline::can_run: combine may use a video that is out of date.
+          // Mirrors pipeline::can_run_for: combine may use a video that is out of date, and a
+          // Lemo film (no voice) skips audio and combine.
+          const used = usedSteps(isLemo);
+          const before = used[used.indexOf(step) - 1];
+          const skipped = !used.includes(step);
           const unlocked =
-            i === 0 ||
-            (step === "combine"
-              ? project.steps.video.status !== "empty" && project.steps.audio.status === "done"
-              : project.steps[STEPS[i - 1]].status === "done");
+            !skipped &&
+            (i === 0 ||
+              (step === "combine"
+                ? project.steps.video.status !== "empty" && project.steps.audio.status === "done"
+                : project.steps[before].status === "done"));
           const running = job?.project === id && job.step === step;
           const copy = COPY[step];
           return (
             <StepCard
               key={step}
               title={copy.title}
-              hint={copy.hint}
+              hint={
+                step === "video" && isLemo
+                  ? "Film Lemo tanpa suara: teks narasi tampil di layar, tiap adegan selama waktu membacanya. Hasilnya langsung menjadi video akhir."
+                  : copy.hint
+              }
               status={state.status}
               unlocked={unlocked}
               available={IMPLEMENTED.includes(step)}
@@ -316,6 +322,12 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
               onRun={() => void run(step)}
               onCancel={() => void api.cancelJob()}
             >
+              {skipped && (
+                <p className="notice">
+                  Tidak dipakai: mesin Lemo membuat video tanpa suara, jadi suara tidak dibuat dan
+                  tidak digabung. Teks narasi tampil di layar.
+                </p>
+              )}
               {step === "audio" && view.audio.length > 0 && (
                 <ol className="tracks" aria-label="Suara per adegan">
                   {view.audio.map((track, n) => (
@@ -418,7 +430,7 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
           ) : (
             <div className="player player-empty">Video akan tampil di sini</div>
           )}
-          {preview === "video" && view.final_version !== null && (
+          {!isLemo && preview === "video" && view.final_version !== null && (
             <p className="notice">
               Video gabungan sudah usang; yang tampil adalah video tanpa suara. Gabungkan ulang untuk
               memperbarui.
@@ -458,9 +470,11 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
             <dd>{workspace?.aspect ?? "–"}</dd>
             <dt>Suara</dt>
             <dd>
-              {view.audio.length > 0
-                ? `${view.audio.length} file, ${formatDuration(audioSecs)}`
-                : "Belum ada"}
+              {isLemo
+                ? "Tanpa suara"
+                : view.audio.length > 0
+                  ? `${view.audio.length} file, ${formatDuration(audioSecs)}`
+                  : "Belum ada"}
             </dd>
             <dt>Adegan</dt>
             <dd>{scenes.length > 0 ? scenes.length : "Belum ada"}</dd>

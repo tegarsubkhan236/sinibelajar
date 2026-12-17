@@ -118,7 +118,11 @@ pub fn begin_step(
     prompt: Option<String>,
 ) -> Result<(), String> {
     let mut project = store.load_project(ws, id)?;
-    if !pipeline::can_run(&project.steps, step) {
+    let flow = store.load_workspace(ws)?.flow();
+    if !flow.uses(step) {
+        return Err("Mesin Lemo membuat video tanpa suara, jadi langkah ini tidak dipakai.".to_string());
+    }
+    if !pipeline::can_run_for(&project.steps, step, flow) {
         return Err("Selesaikan langkah sebelumnya dulu".to_string());
     }
     if let (Step::Narration, Some(text)) = (step, prompt) {
@@ -831,6 +835,24 @@ mod tests {
         let (_dir, store, ws, id) = setup();
         let err = begin_step(&store, &ws, &id, Step::Audio, None).unwrap_err();
         assert!(err.contains("langkah sebelumnya"), "got {err:?}");
+    }
+
+    #[test]
+    fn a_lemo_project_skips_audio_and_combine() {
+        let (_dir, store, ws, id) = setup();
+        let mut w = store.load_workspace(&ws).unwrap();
+        w.video_engine = "lemo".to_string();
+        store.save_workspace(w).unwrap();
+        let mut p = store.load_project(&ws, &id).unwrap();
+        p.steps.narration.status = StepStatus::Done;
+        store.save_project(&ws, &p).unwrap();
+        let err = begin_step(&store, &ws, &id, Step::Audio, None).unwrap_err();
+        assert!(err.contains("tanpa suara"), "got {err:?}");
+        begin_step(&store, &ws, &id, Step::Video, None).unwrap();
+        let p = finish_step(&store, &ws, &id, Step::Video, Ok(())).unwrap();
+        assert!(begin_step(&store, &ws, &id, Step::Combine, None).unwrap_err().contains("tanpa suara"));
+        begin_step(&store, &ws, &id, Step::Caption, None).unwrap();
+        assert_eq!(p.steps.audio.status, StepStatus::Empty);
     }
 
     #[test]

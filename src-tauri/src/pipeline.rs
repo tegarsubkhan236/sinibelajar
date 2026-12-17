@@ -16,6 +16,35 @@ fn position(step: Step) -> usize {
         .expect("step is in ORDER")
 }
 
+/// Which steps a project goes through. A Lemo workspace makes a film without a voice: it has
+/// no audio and no combine step, and its video step writes the final video itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flow {
+    WithVoice,
+    Voiceless,
+}
+
+impl Flow {
+    pub fn uses(self, step: Step) -> bool {
+        self == Flow::WithVoice || !matches!(step, Step::Audio | Step::Combine)
+    }
+}
+
+/// Like [`can_run`], for the steps of `flow`: a step the flow does not use never runs, and
+/// the others wait for the nearest earlier step the flow does use.
+pub fn can_run_for(s: &Steps, step: Step, flow: Flow) -> bool {
+    if flow == Flow::WithVoice {
+        return can_run(s, step);
+    }
+    if !flow.uses(step) {
+        return false;
+    }
+    match ORDER[..position(step)].iter().rev().find(|x| flow.uses(**x)) {
+        None => true,
+        Some(before) => s.get(*before).status == StepStatus::Done,
+    }
+}
+
 /// A step can run once the step before it is `Done` (narration can always run).
 /// Combine is the exception: it also accepts an out-of-date video, see below.
 pub fn can_run(s: &Steps, step: Step) -> bool {
@@ -129,6 +158,26 @@ mod tests {
         assert_eq!(s.audio.status, StepStatus::Done);
         assert_eq!(s.video.status, StepStatus::Stale);
         assert_eq!(s.combine.status, StepStatus::Empty);
+    }
+
+    #[test]
+    fn without_voice_audio_and_combine_never_run_and_the_rest_skips_them() {
+        let mut s = Steps::default();
+        assert!(!can_run_for(&s, Step::Video, Flow::Voiceless));
+        s.narration.status = StepStatus::Done;
+        assert!(!can_run_for(&s, Step::Audio, Flow::Voiceless));
+        assert!(can_run_for(&s, Step::Video, Flow::Voiceless), "no audio needed");
+        s.video.status = StepStatus::Done;
+        assert!(!can_run_for(&s, Step::Combine, Flow::Voiceless));
+        assert!(can_run_for(&s, Step::Caption, Flow::Voiceless), "no combine needed");
+        s.video.status = StepStatus::Stale;
+        assert!(!can_run_for(&s, Step::Caption, Flow::Voiceless));
+        s.video.status = StepStatus::Done;
+        s.caption.status = StepStatus::Done;
+        assert!(can_run_for(&s, Step::Upload, Flow::Voiceless));
+        // The usual flow is unchanged.
+        assert!(!can_run_for(&s, Step::Caption, Flow::WithVoice));
+        assert_eq!(can_run(&s, Step::Caption), can_run_for(&s, Step::Caption, Flow::WithVoice));
     }
 
     #[test]

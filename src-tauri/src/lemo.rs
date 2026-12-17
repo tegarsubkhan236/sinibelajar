@@ -6,12 +6,11 @@ use crate::jobs::JobCtx;
 use crate::lemo_conform;
 use crate::lemo_prompt::{self, PromptInput};
 use crate::lemo_run::{self, Request, RunRecord};
-use crate::model::{AudioTrack, Workspace};
+use crate::model::Workspace;
 use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
 use crate::settings::Settings;
 use crate::store::Store;
-use crate::tts;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -452,9 +451,11 @@ pub fn film_name(ws: &str, id: &str) -> Result<String, String> {
 const RUN_TIMEOUT: Duration = Duration::from_secs(120 * 60);
 const PART_FILE: &str = "video.part.mp4";
 
-/// The video step for a Lemo workspace: hand the narration and the audio to Claude through
-/// `run`, then conform the film to the exact frame count and swap it in as `video.mp4`.
-/// `video.mp4` changes only when everything succeeded; `lemo.json` records every run.
+/// The video step for a Lemo workspace: hand the narration to Claude through `run` (no voice:
+/// the text is shown on screen, each scene as long as [`reading_seconds`]), conform the film to
+/// the exact frame count and swap it in as `video.mp4`, then write `final.mp4` (the film with
+/// its effects; Lemo projects have no audio or combine step). Both change only when everything
+/// succeeded; `lemo.json` records every run.
 #[allow(clippy::too_many_arguments)]
 pub fn run_video(
     store: &Store,
@@ -470,33 +471,18 @@ pub fn run_video(
     let project = store.load_project(ws, id)?;
     let dir = store.project_dir(ws, id)?;
     let file: NarrationFile = Store::read_json(&dir.join(narration::FILE))?;
-    let tracks: Vec<AudioTrack> = Store::read_json(&dir.join(tts::AUDIO_FILE))
-        .map_err(|_| "Suara belum dibuat. Buat suara dulu.".to_string())?;
-    if tracks.is_empty() || tracks.len() != file.scenes.len() {
-        return Err("Suara tidak cocok dengan narasi. Buat suara ulang.".to_string());
+    if file.scenes.is_empty() {
+        return Err("Narasi belum dibuat. Buat narasi dulu.".to_string());
     }
     let name = film_name(ws, id)?;
     let film_dir = home.join("films").join(&name);
+    std::fs::create_dir_all(&film_dir).map_err(|e| format!("Gagal membuat folder film: {e}"))?;
 
-    // The audio goes where the prompt says it is, before any Claude cost.
-    let input_dir = film_dir.join("input");
-    std::fs::create_dir_all(&input_dir).map_err(|e| format!("Gagal membuat folder film: {e}"))?;
-    for track in &tracks {
-        let from = dir.join(tts::AUDIO_DIR).join(&track.file);
-        if !from.is_file() {
-            return Err(format!(
-                "File suara hilang: {}. Buat suara ulang.",
-                from.display()
-            ));
-        }
-        std::fs::copy(&from, input_dir.join(&track.file))
-            .map_err(|e| format!("Gagal menyalin suara: {e}"))?;
-    }
-
-    let spoken: Vec<(String, f64, String)> = tracks
+    // No voice: each scene lasts as long as its text takes to read on screen.
+    let shown: Vec<(f64, String)> = file
+        .scenes
         .iter()
-        .zip(&file.scenes)
-        .map(|(t, s)| (t.file.clone(), t.duration_secs, s.narration.clone()))
+        .map(|s| (reading_seconds(&s.narration), s.narration.clone()))
         .collect();
     let size = workspace.aspect.size();
     let topic = if project.prompt.trim().is_empty() {
@@ -509,7 +495,7 @@ pub fn run_video(
         topic,
         language: &workspace.language,
         direction_notes: &workspace.visual_rules,
-        scenes: &spoken,
+        scenes: &shown,
         size,
         film_name: &name,
     });
@@ -534,7 +520,7 @@ pub fn run_video(
     };
 
     let part = dir.join(PART_FILE);
-    let durations: Vec<f64> = tracks.iter().map(|t| t.duration_secs).collect();
+    let durations: Vec<f64> = shown.iter().map(|(secs, _)| *secs).collect();
     let conformed = lemo_conform::conform(
         &film_dir.join("final.mp4"),
         &part,
@@ -571,6 +557,8 @@ pub fn run_video(
     if has_sfx {
         let _ = std::fs::rename(&sfx_part, &sfx);
     }
+    // There is no combine step: the film, with its effects if any, is the final video.
+    crate::combine::voiceless_final(&dir, ctx)?;
     let mut project = store.load_project(ws, id)?;
     project.fallback_scenes.clear();
     project.scene_assets.clear();
@@ -578,6 +566,19 @@ pub fn run_video(
     store.save_project(ws, &project)?;
     (ctx.progress)(1.0, "Video selesai");
     Ok(())
+}
+
+/// Words a viewer reads per second, and the pause added to each scene, for the length of a
+/// voiceless scene. 2.5 words a second is a calm reading pace for Indonesian text on screen
+/// (a narrator speaks about the same), and the pause lets the eye settle on the new scene.
+pub const READING_WORDS_PER_SEC: f64 = 2.5;
+pub const READING_PAUSE_SECS: f64 = 1.0;
+pub const MIN_SCENE_SECS: f64 = 3.0;
+
+/// How long a scene of a voiceless film lasts: its text read at a calm pace, at least 3 s.
+pub fn reading_seconds(text: &str) -> f64 {
+    let words = text.split_whitespace().count() as f64;
+    (words / READING_WORDS_PER_SEC + READING_PAUSE_SECS).max(MIN_SCENE_SECS)
 }
 
 #[cfg(test)]
@@ -921,13 +922,14 @@ mod tests {
         }
     }
 
-    fn video_setup(seconds: &[f64]) -> (tempfile::TempDir, Store, String, String, PathBuf) {
+    /// `scenes` scenes of three words each: 3 s on screen (the minimum) apiece.
+    fn video_setup(scenes: usize) -> (tempfile::TempDir, Store, String, String, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("library"));
         let ws = store.save_workspace(lemo_workspace()).unwrap();
         let p = store.create_project(&ws.id, "P").unwrap();
         let pdir = store.project_dir(&ws.id, &p.id).unwrap();
-        let scenes: Vec<Scene> = (0..seconds.len())
+        let scenes: Vec<Scene> = (0..scenes)
             .map(|i| Scene {
                 title: format!("T{i}"),
                 narration: format!("Kalimat nomor {i}."),
@@ -939,19 +941,6 @@ mod tests {
             &NarrationFile { scenes },
         )
         .unwrap();
-        let tracks: Vec<AudioTrack> = seconds
-            .iter()
-            .enumerate()
-            .map(|(i, s)| AudioTrack {
-                file: format!("scene-{i}.mp3"),
-                duration_secs: *s,
-            })
-            .collect();
-        std::fs::create_dir_all(pdir.join(crate::tts::AUDIO_DIR)).unwrap();
-        for t in &tracks {
-            std::fs::write(pdir.join(crate::tts::AUDIO_DIR).join(&t.file), b"mp3").unwrap();
-        }
-        Store::write_json(&pdir.join(crate::tts::AUDIO_FILE), &tracks).unwrap();
         let home = dir.path().join("lemo-opuscar");
         std::fs::create_dir_all(&home).unwrap();
         (dir, store, ws.id, p.id, home)
@@ -1014,7 +1003,7 @@ mod tests {
             eprintln!("ffmpeg not available; skipping");
             return;
         }
-        let (_d, store, ws, id, home) = video_setup(&[1.0, 1.0]);
+        let (_d, store, ws, id, home) = video_setup(2);
         let pdir = store.project_dir(&ws, &id).unwrap();
         let mut project = store.load_project(&ws, &id).unwrap();
         project.fallback_scenes = vec![1];
@@ -1036,7 +1025,7 @@ mod tests {
                 assert_eq!(req.style, "whiteboard");
                 assert!(make_film(
                     &req.home.join("films").join(req.film_name).join("final.mp4"),
-                    2
+                    6
                 ));
                 Ok(record(true, 1.5))
             },
@@ -1050,7 +1039,9 @@ mod tests {
             !prompt.contains("aturan narasi rahasia"),
             "narration rules stay out: {prompt}"
         );
-        assert_eq!(frames_of(&pdir.join("video.mp4")), "60");
+        assert!(prompt.contains("(3.00 s)"), "{prompt}");
+        assert_eq!(frames_of(&pdir.join("video.mp4")), "180");
+        assert_eq!(frames_of(&pdir.join(crate::combine::FINAL_FILE)), "180");
         assert!(!pdir.join("video.part.mp4").exists());
         let rec = crate::lemo_run::read_record(&pdir).unwrap();
         assert!(rec.ok);
@@ -1062,15 +1053,10 @@ mod tests {
                 .fallback_scenes
                 .is_empty()
         );
-        for i in 0..2 {
-            assert!(
-                home.join("films")
-                    .join(&film_name)
-                    .join("input")
-                    .join(format!("scene-{i}.mp3"))
-                    .is_file()
-            );
-        }
+        assert!(
+            !home.join("films").join(&film_name).join("input").exists(),
+            "no audio is handed to the film"
+        );
     }
 
     fn make_sfx(path: &Path, secs: u32) {
@@ -1090,7 +1076,7 @@ mod tests {
             eprintln!("ffmpeg not available; skipping");
             return;
         }
-        let (_d, store, ws, id, home) = video_setup(&[1.0, 1.0]);
+        let (_d, store, ws, id, home) = video_setup(2);
         let pdir = store.project_dir(&ws, &id).unwrap();
         // Effects of an earlier film must not be taken for this run's.
         let name = film_name(&ws, &id).unwrap();
@@ -1114,10 +1100,10 @@ mod tests {
                         !dir.join("sfx.wav").exists(),
                         "stale effects must be cleared before the run"
                     );
-                    assert!(make_film(&dir.join("final.mp4"), 2));
+                    assert!(make_film(&dir.join("final.mp4"), 6));
                     if with_sfx.get() {
                         // Longer than the film: it must be cut to the film's length.
-                        make_sfx(&dir.join("sfx.wav"), 3);
+                        make_sfx(&dir.join("sfx.wav"), 8);
                     }
                     Ok(record(true, 0.5))
                 },
@@ -1127,17 +1113,20 @@ mod tests {
         let sfx = pdir.join("sfx.wav");
         assert!(sfx.is_file());
         let secs = crate::combine::probe_duration(&sfx).unwrap();
-        assert!((secs - 2.0).abs() < 0.1, "sfx length {secs}");
+        assert!((secs - 6.0).abs() < 0.1, "sfx length {secs}");
         assert!(!pdir.join("sfx.part.wav").exists());
+        let final_video = pdir.join(crate::combine::FINAL_FILE);
+        assert_eq!(crate::combine::stream_kinds(&final_video), vec!["audio", "video"]);
 
         with_sfx.set(false);
         go(&store).unwrap();
         assert!(!sfx.exists(), "a film without effects leaves none behind");
+        assert_eq!(crate::combine::stream_kinds(&final_video), vec!["video"]);
     }
 
     #[test]
     fn failed_run_keeps_previous_video_and_records_cost() {
-        let (_d, store, ws, id, home) = video_setup(&[1.0]);
+        let (_d, store, ws, id, home) = video_setup(1);
         let pdir = store.project_dir(&ws, &id).unwrap();
         std::fs::write(pdir.join("video.mp4"), b"old").unwrap();
         let err = run_video(
@@ -1163,7 +1152,7 @@ mod tests {
         if !ffmpeg_ok() {
             return;
         }
-        let (_d, store, ws, id, home) = video_setup(&[1.0, 1.0]);
+        let (_d, store, ws, id, home) = video_setup(2);
         let pdir = store.project_dir(&ws, &id).unwrap();
         std::fs::write(pdir.join("video.mp4"), b"old").unwrap();
         let err = run_video(
@@ -1177,7 +1166,7 @@ mod tests {
             |req, _| {
                 assert!(make_film(
                     &req.home.join("films").join(req.film_name).join("final.mp4"),
-                    5
+                    10
                 ));
                 Ok(record(true, 1.0))
             },
@@ -1196,31 +1185,16 @@ mod tests {
     }
 
     #[test]
-    fn missing_audio_file_stops_before_any_run() {
-        let (_d, store, ws, id, home) = video_setup(&[1.0]);
-        let pdir = store.project_dir(&ws, &id).unwrap();
-        std::fs::remove_file(pdir.join(crate::tts::AUDIO_DIR).join("scene-0.mp3")).unwrap();
-        let err = run_video(
-            &store,
-            &ws,
-            &id,
-            &ctx(),
-            &settings_ok(),
-            None,
-            &home,
-            |_, _| {
-                panic!("Claude must not be started");
-            },
-        )
-        .unwrap_err();
-        assert!(err.contains("File suara hilang"), "{err}");
+    fn scenes_last_as_long_as_their_text_takes_to_read() {
+        assert_eq!(reading_seconds("Halo."), MIN_SCENE_SECS);
+        let ten = "satu dua tiga empat lima enam tujuh delapan sembilan sepuluh";
+        assert!((reading_seconds(ten) - 5.0).abs() < 1e-9);
+        assert!((reading_seconds(&format!("{ten} {ten}")) - 9.0).abs() < 1e-9);
     }
 
     #[test]
-    fn no_audio_stops_before_any_run() {
-        let (_d, store, ws, id, home) = video_setup(&[1.0]);
-        let pdir = store.project_dir(&ws, &id).unwrap();
-        std::fs::remove_file(pdir.join(crate::tts::AUDIO_FILE)).unwrap();
+    fn no_narration_stops_before_any_run() {
+        let (_d, store, ws, id, home) = video_setup(0);
         let err = run_video(
             &store,
             &ws,
@@ -1234,6 +1208,17 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(err.contains("Suara belum dibuat"), "{err}");
+        assert!(err.contains("Narasi belum dibuat"), "{err}");
+    }
+
+    #[test]
+    fn a_failed_run_keeps_the_previous_final_video() {
+        let (_d, store, ws, id, home) = video_setup(1);
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        std::fs::write(pdir.join(crate::combine::FINAL_FILE), b"old").unwrap();
+        let _ = run_video(&store, &ws, &id, &ctx(), &settings_ok(), None, &home, |_, _| {
+            Err(("gagal".to_string(), record(false, 1.0)))
+        });
+        assert_eq!(std::fs::read(pdir.join(crate::combine::FINAL_FILE)).unwrap(), b"old");
     }
 }

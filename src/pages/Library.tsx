@@ -170,7 +170,7 @@ export function Library({ go, job, tick }: { go: Go; job: JobProgress | null; ti
               </thead>
               <tbody>
                 {rows.map((r) => {
-                  const status = projectStatus(r.project, r.running);
+                  const status = projectStatus(r.project, r.running, r.ws.video_engine === "lemo");
                   const open = () => go({ page: "project", ws: r.ws.id, project: r.project.id });
                   return (
                     <tr key={`${r.ws.id}/${r.project.id}`} className="click" onClick={open}>
@@ -190,7 +190,7 @@ export function Library({ go, job, tick }: { go: Go; job: JobProgress | null; ti
                         {r.ws.name}
                       </td>
                       <td>
-                        <PipelineDots cells={pipelineCells(r.project, r.running)} />
+                        <PipelineDots cells={pipelineCells(r.project, r.running, r.ws.video_engine === "lemo")} />
                       </td>
                       <td>
                         <StatusPill tone={status.tone}>{status.label}</StatusPill>

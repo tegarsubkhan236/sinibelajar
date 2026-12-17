@@ -160,6 +160,8 @@ impl Store {
             prompt: String::new(),
             steps: Steps::default(),
             fallback_scenes: Vec::new(),
+            scene_assets: Vec::new(),
+            lottie_note: None,
         };
         self.save_project(ws, &project)?;
         Ok(project)

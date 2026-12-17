@@ -6,6 +6,7 @@ const FISH_USER: &str = "fish-audio";
 const YOUTUBE_ID_USER: &str = "youtube-client-id";
 const YOUTUBE_SECRET_USER: &str = "youtube-client-secret";
 const YOUTUBE_REFRESH_USER: &str = "youtube-refresh-token";
+const LOTTIEFILES_REFRESH_USER: &str = "lottiefiles-refresh-token";
 
 fn entry(service: &str, user: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(service, user)
@@ -63,6 +64,19 @@ pub fn get_youtube_refresh_token() -> Result<Option<String>, String> {
 
 pub fn clear_youtube_refresh_token() -> Result<(), String> {
     delete(SERVICE, YOUTUBE_REFRESH_USER)
+}
+
+/// The LottieFiles login's refresh token. It rotates, so each new one replaces the old.
+pub fn set_lottiefiles_refresh_token(token: &str) -> Result<(), String> {
+    set(SERVICE, LOTTIEFILES_REFRESH_USER, token)
+}
+
+pub fn get_lottiefiles_refresh_token() -> Result<Option<String>, String> {
+    get(SERVICE, LOTTIEFILES_REFRESH_USER)
+}
+
+pub fn clear_lottiefiles_refresh_token() -> Result<(), String> {
+    delete(SERVICE, LOTTIEFILES_REFRESH_USER)
 }
 
 pub fn get_fish_key() -> Result<Option<String>, String> {

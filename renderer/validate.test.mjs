@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { validateScene } from "./validate.mjs";
+import { usedAssetIds, validateScene } from "./validate.mjs";
 
 const GOOD = `
 import React from "react";
@@ -98,4 +98,60 @@ test("requires a default export", () => {
 
 test("reports syntax errors", () => {
   assertRejected(`export default function Scene( { return <div>; }`, /./);
+});
+
+// --- Lottie assets through ./aset ---
+
+const ID = "a1b2c3d4e5f6";
+const OPTS = { assetIds: [ID] };
+const asetScene = (jsx, imports = `import { Aset } from "./aset";`) =>
+  `import React from "react";\nimport { AbsoluteFill } from "remotion";\n${imports}\n` +
+  `export default function Scene() {\n  return <AbsoluteFill>${jsx}</AbsoluteFill>;\n}\n`;
+
+function assertRejectedWith(source, opts, pattern) {
+  const errors = validateScene(source, opts);
+  assert.ok(errors.length > 0, "expected the scene to be rejected");
+  assert.ok(errors.some((e) => pattern.test(e)), `no error matched ${pattern}: ${JSON.stringify(errors)}`);
+}
+
+test("aset with a known id passes", () => {
+  const src = asetScene(`<Aset id="${ID}" style={{ width: 400 }} loop playbackRate={1.5} startFrom={10} />`);
+  assert.deepEqual(validateScene(src, OPTS), []);
+  assert.deepEqual(validateScene(asetScene(`<Aset id={"${ID}"} />`), OPTS), []);
+});
+
+test("aset with an unknown id fails", () => {
+  assertRejectedWith(asetScene(`<Aset id="ffffffffffff" />`), OPTS, /tidak ada di pustaka/);
+});
+
+test("aset id must be written literally", () => {
+  assertRejectedWith(asetScene(`<Aset id={pick} />`), OPTS, /id aset harus ditulis langsung/);
+  assertRejectedWith(asetScene(`<Aset />`), OPTS, /id aset harus ditulis langsung/);
+});
+
+test("aset takes no spread and no unknown props", () => {
+  assertRejectedWith(asetScene(`<Aset {...p} id="${ID}" />`), OPTS, /spread/);
+  assertRejectedWith(asetScene(`<Aset id="${ID}" src="x" />`), OPTS, /"src"/);
+});
+
+test("aset playbackRate stays in range", () => {
+  assertRejectedWith(asetScene(`<Aset id="${ID}" playbackRate={9} />`), OPTS, /playbackRate/);
+});
+
+test("lottie packages cannot be imported directly", () => {
+  assertRejectedWith(asetScene("", `import { Lottie } from "@remotion/lottie";`), OPTS, /@remotion\/lottie/);
+  assertRejectedWith(asetScene("", `import lottie from "lottie-web";`), OPTS, /lottie-web/);
+});
+
+test("./aset needs a library and only the named Aset import", () => {
+  assertRejectedWith(asetScene(`<Aset id="${ID}" />`), {}, /pustaka aset kosong/);
+  assertRejectedWith(asetScene("", `import Aset from "./aset";`), OPTS, /\{ Aset \}/);
+  assertRejectedWith(asetScene("", `import * as A from "./aset";`), OPTS, /\{ Aset \}/);
+  assertRejectedWith(asetScene("", `import { Aset as B } from "./aset";`), OPTS, /\{ Aset \}/);
+});
+
+test("usedAssetIds lists the ids a scene places, once each", () => {
+  const src = asetScene(`<Aset id="${ID}" /><Aset id="${ID}" /><Aset id="000000000000" />`);
+  assert.deepEqual(usedAssetIds(src), [ID, "000000000000"]);
+  assert.deepEqual(usedAssetIds(GOOD), []);
 });

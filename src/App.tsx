@@ -11,6 +11,7 @@ import {
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { Topbar, type Crumb } from "./components/Topbar";
+import { AssetsPage } from "./pages/AssetsPage";
 import { ChannelPage } from "./pages/ChannelPage";
 import { Library } from "./pages/Library";
 import { ProjectPage } from "./pages/ProjectPage";
@@ -20,6 +21,7 @@ import "./App.css";
 export type View =
   | { page: "library" }
   | { page: "channel" }
+  | { page: "assets" }
   | { page: "workspace"; ws: string }
   | { page: "project"; ws: string; project: string };
 
@@ -101,6 +103,8 @@ function App({ initialView }: { initialView?: View }) {
       ? [{ label: "Beranda" }]
       : view.page === "channel"
         ? [home, { label: "Channel" }]
+        : view.page === "assets"
+          ? [home, { label: "Pustaka aset" }]
         : view.page === "workspace"
           ? [home, { label: wsName(view.ws) }]
           : [
@@ -123,6 +127,7 @@ function App({ initialView }: { initialView?: View }) {
         <main className="page">
           {view.page === "library" && <Library go={setView} job={job} tick={tick} />}
           {view.page === "channel" && <ChannelPage go={setView} />}
+          {view.page === "assets" && <AssetsPage />}
           {view.page === "workspace" && <WorkspacePage key={view.ws} ws={view.ws} go={setView} onSaved={() => setWsRev((n) => n + 1)} />}
           {view.page === "project" && (
             <ProjectPage

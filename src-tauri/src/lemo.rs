@@ -573,6 +573,8 @@ pub fn run_video(
     }
     let mut project = store.load_project(ws, id)?;
     project.fallback_scenes.clear();
+    project.scene_assets.clear();
+    project.lottie_note = None;
     store.save_project(ws, &project)?;
     (ctx.progress)(1.0, "Video selesai");
     Ok(())

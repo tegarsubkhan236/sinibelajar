@@ -6,6 +6,12 @@ import ts from "typescript";
 
 const ALLOWED_MODULES = new Set(["react", "remotion"]);
 
+// The app's own module for Lottie assets; allowed only when the library offers assets.
+const ASET_MODULE = "./aset";
+const ASET_PROPS = new Set(["id", "style", "loop", "playbackRate", "startFrom"]);
+const PLAYBACK_MIN = 0.25;
+const PLAYBACK_MAX = 4;
+
 // Remotion exports that load files or run code outside the scene.
 const BLOCKED_REMOTION = new Set([
   "Img",
@@ -103,8 +109,81 @@ function hasDefaultExport(sf) {
   });
 }
 
-/** Returns a list of problems in Indonesian; an empty list means the scene may be bundled. */
-export function validateScene(source) {
+/** The literal string of a JSX attribute (`id="x"` or `id={"x"}`), else null. */
+function literalAttribute(attr) {
+  const init = attr.initializer;
+  if (!init) return null;
+  if (ts.isStringLiteral(init)) return init.text;
+  if (ts.isJsxExpression(init) && init.expression && ts.isStringLiteralLike(init.expression)) {
+    return init.expression.text;
+  }
+  return null;
+}
+
+/** The number of a JSX attribute written as `{1.5}`, else null. */
+function numberAttribute(attr) {
+  const e = attr.initializer && ts.isJsxExpression(attr.initializer) ? attr.initializer.expression : null;
+  return e && ts.isNumericLiteral(e) ? Number(e.text) : null;
+}
+
+/** Checks one <Aset .../> element; returns problems as [node, text] pairs. */
+function checkAsetElement(node, assetIds) {
+  const problems = [];
+  let id = null;
+  for (const prop of node.attributes.properties) {
+    if (ts.isJsxSpreadAttribute(prop)) {
+      problems.push([prop, `Atribut spread (...) tidak boleh dipakai di <Aset>.`]);
+      continue;
+    }
+    const name = prop.name.getText();
+    if (!ASET_PROPS.has(name)) {
+      problems.push([prop, `Atribut "${name}" tidak dikenal di <Aset>. Yang boleh: ${[...ASET_PROPS].join(", ")}.`]);
+    } else if (name === "id") {
+      id = literalAttribute(prop);
+    } else if (name === "playbackRate") {
+      const n = numberAttribute(prop);
+      if (n === null || n < PLAYBACK_MIN || n > PLAYBACK_MAX) {
+        problems.push([prop, `playbackRate harus angka antara ${PLAYBACK_MIN} dan ${PLAYBACK_MAX}.`]);
+      }
+    }
+  }
+  if (id === null) {
+    problems.push([node, `id aset harus ditulis langsung, misalnya <Aset id="a1b2c3d4e5f6" />.`]);
+  } else if (!assetIds.has(id)) {
+    problems.push([node, `Aset "${id}" tidak ada di pustaka. Pakai id dari daftar aset saja.`]);
+  }
+  return problems;
+}
+
+function isAsetTag(node) {
+  return (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText() === "Aset";
+}
+
+/** Ids of the assets a scene places with <Aset id="..."/>, in order, each once. */
+export function usedAssetIds(source) {
+  const sf = ts.createSourceFile("Scene.tsx", source, ts.ScriptTarget.ES2020, true, ts.ScriptKind.TSX);
+  const ids = [];
+  const visit = (node) => {
+    if (isAsetTag(node)) {
+      for (const prop of node.attributes.properties) {
+        if (ts.isJsxAttribute(prop) && prop.name.getText() === "id") {
+          const id = literalAttribute(prop);
+          if (id !== null && !ids.includes(id)) ids.push(id);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return ids;
+}
+
+/**
+ * Returns a list of problems in Indonesian; an empty list means the scene may be bundled.
+ * `assetIds` are the Lottie assets the scene may place with `<Aset id="..."/>` from "./aset".
+ */
+export function validateScene(source, { assetIds = [] } = {}) {
+  const assets = new Set(assetIds);
   const transpiled = ts.transpileModule(source, {
     fileName: "Scene.tsx",
     reportDiagnostics: true,
@@ -139,8 +218,28 @@ export function validateScene(source) {
     switch (node.kind) {
       case ts.SyntaxKind.ImportDeclaration: {
         const module = node.moduleSpecifier.text;
+        if (module === ASET_MODULE) {
+          const clause = node.importClause;
+          const bindings = clause?.namedBindings;
+          const onlyAset =
+            clause &&
+            !clause.name &&
+            !clause.isTypeOnly &&
+            bindings &&
+            ts.isNamedImports(bindings) &&
+            bindings.elements.length === 1 &&
+            !bindings.elements[0].propertyName &&
+            bindings.elements[0].name.text === "Aset";
+          if (assets.size === 0) {
+            report(node, `Impor dari "${ASET_MODULE}" tidak boleh karena pustaka aset kosong.`);
+          } else if (!onlyAset) {
+            report(node, `Dari "${ASET_MODULE}" hanya boleh: import { Aset } from "${ASET_MODULE}";`);
+          }
+          return;
+        }
         if (!ALLOWED_MODULES.has(module)) {
-          report(node, `Impor dari "${module}" tidak boleh. Hanya react dan remotion.`);
+          const allowed = assets.size > 0 ? `react, remotion, dan ${ASET_MODULE}` : "react dan remotion";
+          report(node, `Impor dari "${module}" tidak boleh. Hanya ${allowed}.`);
         } else if (module === "remotion" && node.importClause?.namedBindings) {
           const bindings = node.importClause.namedBindings;
           if (ts.isNamespaceImport(bindings)) {
@@ -187,6 +286,7 @@ export function validateScene(source) {
       case ts.SyntaxKind.JsxSelfClosingElement: {
         const tag = node.tagName.getText(sf);
         if (BLOCKED_TAGS.has(tag)) report(node, `Elemen <${tag}> tidak boleh dipakai.`);
+        if (tag === "Aset") for (const [n, text] of checkAsetElement(node, assets)) report(n, text);
         break;
       }
       case ts.SyntaxKind.StringLiteral:

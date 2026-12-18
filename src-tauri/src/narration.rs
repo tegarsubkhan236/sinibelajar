@@ -161,6 +161,9 @@ pub fn run_with(
 
     (ctx.progress)(0.05, "Meminta narasi dari Claude…");
     let mut input = build_input(&workspace, &project.prompt);
+    if project.for_kids {
+        input.push_str(crate::kids::NARRATION);
+    }
     if workspace.dialogue {
         input.push_str(&dialogue_block(&crate::actors::load(store, ws)?));
     }
@@ -274,6 +277,23 @@ mod tests {
         assert!(input.contains("Jelaskan \"sel\"\ndan `atom`"));
         assert!(input.contains("Indonesia"));
         assert!(input.contains("gaya datar dan bersih"));
+    }
+
+    #[test]
+    fn a_kids_project_asks_for_a_narration_for_children() {
+        for kids in [false, true] {
+            let (_dir, store, ws, id) = setup("Jelaskan fotosintesis");
+            let mut p = store.load_project(&ws, &id).unwrap();
+            p.for_kids = kids;
+            store.save_project(&ws, &p).unwrap();
+            let seen = std::cell::RefCell::new(String::new());
+            run_with(&store, &ws, &id, &ctx(), |input, _| {
+                *seen.borrow_mut() = input.to_string();
+                Ok(two_scenes())
+            })
+            .unwrap();
+            assert_eq!(seen.borrow().contains(crate::kids::NARRATION), kids);
+        }
     }
 
     #[test]

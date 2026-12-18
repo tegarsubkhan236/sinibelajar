@@ -166,6 +166,9 @@ impl Store {
             prompt: String::new(),
             steps: Steps::default(),
             fallback_scenes: Vec::new(),
+            for_kids: false,
+            narration_for_kids: None,
+            caption_for_kids: None,
         };
         self.save_project(ws, &project)?;
         Ok(project)

@@ -100,6 +100,26 @@ export function ChannelPage({ go }: { go: Go }) {
               </ol>
             </>
           )}
+          {learning.enabled && learning.kids_measured > 0 && (
+            learning.kids_examples.length === 0 ? (
+              <p>
+                Video anak belajar hanya dari video anak: {learning.kids_measured} dari {learning.needed} sudah
+                punya angka.
+              </p>
+            ) : (
+              <>
+                <p>Contoh untuk project video anak:</p>
+                <ol>
+                  {learning.kids_examples.map((e) => (
+                    <li key={e.title}>
+                      <strong>{e.title}</strong> ({count(e.views)} tayangan)
+                      {e.hook && <small>Hook: {e.hook}</small>}
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )
+          )}
         </section>
       )}
 
@@ -134,6 +154,7 @@ export function ChannelPage({ go }: { go: Go }) {
                     <small>
                       {r.project_name} · diunggah {when(r.uploaded_at)}
                     </small>
+                    {r.made_for_kids && <StatusPill tone="idle">Anak</StatusPill>}
                     {r.video_id === best && <StatusPill tone="ok">Paling banyak ditonton</StatusPill>}
                   </td>
                   <td className="num">{count(r.stats?.views)}</td>

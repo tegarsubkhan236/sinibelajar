@@ -31,6 +31,11 @@ impl Jobs {
         Ok(flag)
     }
 
+    /// A job holds the slot right now.
+    pub fn busy(&self) -> bool {
+        self.slot().is_some()
+    }
+
     pub fn finish(&self) {
         *self.slot() = None;
     }

@@ -2,18 +2,16 @@
 //
 // job.json: { scenes: [{ file: string|null, title, narration, durationInFrames,
 //                        lines?: [{ actor, from, to }] }],
-//             width, height, fps, output, assets?: [{ id, file, loops }],
+//             width, height, fps, output,
 //             actors?: [{ id, file } | { id, images: { <ekspresi>: { diam, bicara } } }] }
 //   file === null renders the plain Fallback scene for that entry.
-//   assets are Lottie JSON files from the app's library; scenes place them with
-//   `import { Aset } from "./aset"` and `<Aset id="..."/>`.
 //   actors are actor drawings (one component each); scenes place them with
 //   `import { Aktor } from "./aktor"` and `<Aktor id="..."/>`. A scene's lines say which
 //   actor speaks when (frames from the scene start); the actor's mouth follows them.
 //
 // stdout, one JSON object per line:
 //   {"type":"progress","value":0..1,"message":"..."}
-//   {"type":"done"}                      exit code 0 (check with assets adds "assets": [ids used])
+//   {"type":"done"}                      exit code 0
 //   {"type":"error","message":"..."}     exit code 1
 //
 // check:  validates the (single) scene, bundles it and renders a few still frames.
@@ -27,7 +25,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { usedAssetIds, validateActor, validateScene } from "./validate.mjs";
+import { validateActor, validateScene } from "./validate.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LICENSE_KEY = "free-license"; // individuals and teams of up to 3 people
@@ -60,12 +58,6 @@ function readJob(file) {
   if (!job.scenes.every((s) => positive(s.durationInFrames))) throw new Error("Durasi adegan harus bilangan bulat positif.");
   if (!positive(job.width) || !positive(job.height)) throw new Error("Ukuran video tidak valid.");
   job.fps = positive(job.fps) ? job.fps : 30;
-  job.assets = job.assets ?? [];
-  if (!Array.isArray(job.assets)) throw new Error("Daftar aset tidak valid.");
-  for (const a of job.assets) {
-    if (typeof a?.id !== "string" || !/^[0-9a-f]{12}$/.test(a.id)) throw new Error("Id aset tidak valid.");
-    if (typeof a.file !== "string" || !fs.existsSync(a.file)) throw new Error(`File aset ${a.id} tidak ditemukan.`);
-  }
   job.actors = job.actors ?? [];
   if (!Array.isArray(job.actors)) throw new Error("Daftar aktor tidak valid.");
   for (const a of job.actors) {
@@ -115,7 +107,6 @@ function writeProject(jobDir, job) {
     }
   });
 
-  writeAssets(jobDir, job.assets);
   writeActors(jobDir, job.actors);
   const imports = job.scenes.map((_, i) => `import Scene${i} from "./scene-${i}";`).join("\n");
   const sequences = job.scenes
@@ -145,28 +136,6 @@ function writeProject(jobDir, job) {
     `import { registerRoot } from "remotion";\nimport { Root } from "./Root";\nregisterRoot(Root);\n`,
   );
   return total;
-}
-
-/** Copies the job's Lottie files and writes the "./aset" module that scenes import. */
-function writeAssets(jobDir, assets) {
-  fs.mkdirSync(path.join(jobDir, "assets"), { recursive: true });
-  const imports = [];
-  const entries = [];
-  assets.forEach((a, i) => {
-    fs.copyFileSync(a.file, path.join(jobDir, "assets", `${a.id}.json`));
-    imports.push(`import a${i} from "./assets/${a.id}.json";`);
-    entries.push(`  ${JSON.stringify(a.id)}: { data: a${i}, loops: ${a.loops !== false} },`);
-  });
-  fs.writeFileSync(
-    path.join(jobDir, "aset.tsx"),
-    `import { makeAset } from "../../Aset";
-${imports.join("\n")}
-` +
-      `export const Aset = makeAset({
-${entries.join("\n")}
-});
-`,
-  );
 }
 
 /**
@@ -202,9 +171,8 @@ function writeActors(jobDir, actors) {
   );
 }
 
-/** Validates every scene file against the job's asset and actor ids, and every actor drawing. */
+/** Validates every scene file against the job's actor ids, and every actor drawing. */
 function validateFiles(job) {
-  const assetIds = job.assets.map((a) => a.id);
   const actorIds = job.actors.map((a) => a.id);
   for (const actor of job.actors) {
     if (!actor.file) continue; // pictures, not code
@@ -213,7 +181,7 @@ function validateFiles(job) {
   }
   for (const scene of job.scenes) {
     if (!scene.file) continue;
-    const problems = validateScene(fs.readFileSync(scene.file, "utf8"), { assetIds, actorIds });
+    const problems = validateScene(fs.readFileSync(scene.file, "utf8"), { actorIds });
     if (problems.length > 0) throw new Error(problems.join("\n"));
   }
 }
@@ -249,7 +217,6 @@ async function check(jobDir, job) {
       logLevel: "error",
     });
   }
-  return job.assets.length > 0 && scene.file ? { assets: usedAssetIds(fs.readFileSync(scene.file, "utf8")) } : {};
 }
 
 /**
@@ -276,7 +243,6 @@ async function actor(jobDir, job) {
     ...job,
     scenes: [{ ...job.scenes[0], file: scene, lines: [{ actor: "tokoh", from: half, to: job.scenes[0].durationInFrames }] }],
     actors: [{ id: "tokoh", file: drawing }],
-    assets: [],
   };
   const { serveUrl, composition } = await prepare(jobDir, preview);
   fs.mkdirSync(path.dirname(job.output), { recursive: true });
@@ -322,15 +288,14 @@ async function main() {
   }
   const job = readJob(jobFile);
   const jobDir = path.join(HERE, ".jobs", crypto.randomUUID().slice(0, 8));
-  let extra = {};
   try {
-    if (mode === "check") extra = await check(jobDir, job);
+    if (mode === "check") await check(jobDir, job);
     else if (mode === "actor") await actor(jobDir, job);
     else await render(jobDir, job);
   } finally {
     fs.rmSync(jobDir, { recursive: true, force: true });
   }
-  emit({ type: "done", ...extra });
+  emit({ type: "done" });
 }
 
 main().then(

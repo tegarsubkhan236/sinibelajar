@@ -10,13 +10,6 @@ mod fish;
 mod gemini;
 mod jobs;
 mod learn;
-mod lemo;
-mod lemo_conform;
-mod lemo_prompt;
-mod lemo_run;
-mod lottie;
-mod lottie_auto;
-mod lottiefiles;
 mod model;
 mod narration;
 mod pipeline;
@@ -69,9 +62,6 @@ pub fn run() {
             commands::list_styles,
             commands::save_settings,
             commands::check_tools,
-            commands::get_lemo_status,
-            commands::install_lemo,
-            commands::list_lemo_styles,
             commands::list_voices,
             commands::save_caption,
             commands::save_upload_options,
@@ -83,16 +73,6 @@ pub fn run() {
             commands::save_youtube_client,
             commands::connect_youtube,
             commands::disconnect_youtube,
-            commands::connect_lottiefiles,
-            commands::disconnect_lottiefiles,
-            commands::lottiefiles_status,
-            commands::search_lottie,
-            commands::add_lottie_from_search,
-            commands::list_lottie_assets,
-            commands::import_lottie_asset,
-            commands::update_lottie_asset,
-            commands::remove_lottie_asset,
-            commands::preview_lottie_asset,
             commands::list_actors,
             commands::save_actor,
             commands::delete_actor,

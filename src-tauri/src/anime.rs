@@ -670,7 +670,7 @@ mod tests {
 
     #[test]
     fn a_real_picture_loses_its_green_background() {
-        if crate::process::output_of("ffmpeg", "-version").is_none() {
+        if crate::process::output_of_args("ffmpeg", &["-version"]).is_none() {
             eprintln!("ffmpeg not available; skipping");
             return;
         }

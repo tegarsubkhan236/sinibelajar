@@ -1,4 +1,4 @@
-use crate::model::{Project, Steps, Workspace};
+use crate::model::{Project, StepStatus, Steps, Workspace};
 use serde::{Serialize, de::DeserializeOwned};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const WORKSPACE_FILE: &str = "workspace.json";
 const PROJECT_FILE: &str = "project.json";
+/// The run record the removed Lemo engine left in a project whose video it made.
+const LEMO_RECORD_FILE: &str = "lemo.json";
 
 /// Library on disk: `<root>/<workspace-id>/workspace.json` and
 /// `<root>/<workspace-id>/<project-id>/project.json`.
@@ -144,7 +146,11 @@ impl Store {
     }
 
     pub fn list_projects(&self, ws: &str) -> Result<Vec<Project>, String> {
-        let mut all: Vec<Project> = Self::read_children(&self.workspace_dir(ws)?, PROJECT_FILE);
+        let ws_dir = self.workspace_dir(ws)?;
+        let mut all: Vec<Project> = Self::read_children(&ws_dir, PROJECT_FILE);
+        for p in &mut all {
+            let _ = Self::forget_lemo_film(&ws_dir.join(&p.id), p);
+        }
         all.sort_by_key(|p| (p.name.to_lowercase(), p.id.clone()));
         Ok(all)
     }
@@ -160,15 +166,34 @@ impl Store {
             prompt: String::new(),
             steps: Steps::default(),
             fallback_scenes: Vec::new(),
-            scene_assets: Vec::new(),
-            lottie_note: None,
         };
         self.save_project(ws, &project)?;
         Ok(project)
     }
 
     pub fn load_project(&self, ws: &str, id: &str) -> Result<Project, String> {
-        Self::read_json(&self.project_dir(ws, id)?.join(PROJECT_FILE))
+        let dir = self.project_dir(ws, id)?;
+        let mut project: Project = Self::read_json(&dir.join(PROJECT_FILE))?;
+        Self::forget_lemo_film(&dir, &mut project)?;
+        Ok(project)
+    }
+
+    /// The Lemo engine is gone, so a project whose video it made becomes a plain Remotion
+    /// project once: its silent film no longer counts as the video step's result (the files
+    /// stay until the video step replaces them), so audio, video and combine run as usual and
+    /// combine never puts a voice over the old film. Narration, actors, caption and upload keep
+    /// their state. The Lemo run record is removed so this happens only once.
+    fn forget_lemo_film(dir: &Path, project: &mut Project) -> Result<(), String> {
+        let record = dir.join(LEMO_RECORD_FILE);
+        if !record.is_file() {
+            return Ok(());
+        }
+        if project.steps.video.status != StepStatus::Empty {
+            project.steps.video.status = StepStatus::Empty;
+            project.steps.video.error = None;
+            Self::write_json(&dir.join(PROJECT_FILE), project)?;
+        }
+        fs::remove_file(&record).map_err(|e| io("Gagal merapikan project Lemo lama", e))
     }
 
     pub fn save_project(&self, ws: &str, p: &Project) -> Result<(), String> {
@@ -197,8 +222,6 @@ mod tests {
             aspect: Aspect::Landscape,
             voice_id: "voice-1".to_string(),
             animation_style: "custom".to_string(),
-            video_engine: "remotion".to_string(),
-            lemo_style: String::new(),
             dialogue: false,
         }
     }
@@ -308,5 +331,48 @@ mod tests {
 
         assert_eq!(store.list_projects(&ws.id).unwrap(), vec![good]);
         assert!(store.load_project(&ws.id, &bad.id).is_err());
+    }
+
+    #[test]
+    fn a_project_made_with_lemo_loads_once_as_a_remotion_project() {
+        let (_d, s) = store();
+        let w = s.save_workspace(workspace("Sains")).unwrap();
+        let mut p = s.create_project(&w.id, "Film").unwrap();
+        for step in [
+            crate::model::Step::Narration,
+            crate::model::Step::Video,
+            crate::model::Step::Caption,
+        ] {
+            p.steps.get_mut(step).status = StepStatus::Done;
+        }
+        s.save_project(&w.id, &p).unwrap();
+        let dir = s.project_dir(&w.id, &p.id).unwrap();
+        fs::write(dir.join("lemo.json"), "{}").unwrap();
+        fs::write(dir.join("video.mp4"), "film").unwrap();
+
+        let listed = s.list_projects(&w.id).unwrap();
+        assert_eq!(listed[0].steps.video.status, StepStatus::Empty);
+        let loaded = s.load_project(&w.id, &p.id).unwrap();
+        assert_eq!(
+            loaded.steps.video.status,
+            StepStatus::Empty,
+            "the film no longer counts"
+        );
+        assert_eq!(loaded.steps.narration.status, StepStatus::Done);
+        assert_eq!(loaded.steps.caption.status, StepStatus::Done);
+        assert!(!dir.join("lemo.json").exists());
+        assert!(
+            dir.join("video.mp4").exists(),
+            "the file stays until the video step replaces it"
+        );
+
+        // Only once: a new Remotion video afterwards stays done.
+        let mut again = loaded;
+        again.steps.video.status = StepStatus::Done;
+        s.save_project(&w.id, &again).unwrap();
+        assert_eq!(
+            s.load_project(&w.id, &p.id).unwrap().steps.video.status,
+            StepStatus::Done
+        );
     }
 }

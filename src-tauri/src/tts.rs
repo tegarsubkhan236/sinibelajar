@@ -289,8 +289,6 @@ mod tests {
                 aspect: Aspect::Landscape,
                 voice_id: "v1".to_string(),
                 animation_style: "custom".to_string(),
-                video_engine: "remotion".to_string(),
-                lemo_style: String::new(),
                 dialogue: false,
             })
             .unwrap();

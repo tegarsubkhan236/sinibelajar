@@ -16,9 +16,6 @@ pub struct JobScene {
     pub narration: String,
     #[serde(rename = "durationInFrames")]
     pub duration_in_frames: u32,
-    /// Lottie assets this scene may place; the job carries them in its own `assets`.
-    #[serde(skip)]
-    pub assets: Vec<JobAsset>,
     /// When each actor speaks in this scene, so `<Aktor id="..."/>` moves its mouth by itself.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<JobLine>,
@@ -55,16 +52,6 @@ pub struct JobPose {
     pub bicara: String,
 }
 
-/// A Lottie file from the library that a render job carries.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct JobAsset {
-    pub id: String,
-    pub file: String,
-    pub loops: bool,
-    #[serde(skip)]
-    pub sha256: String,
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct Job {
     pub scenes: Vec<JobScene>,
@@ -72,8 +59,6 @@ pub struct Job {
     pub height: u32,
     pub fps: u32,
     pub output: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub assets: Vec<JobAsset>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actors: Vec<JobActor>,
 }
@@ -140,7 +125,6 @@ mod tests {
                 title: "T".to_string(),
                 narration: "N".to_string(),
                 duration_in_frames: 45,
-                assets: Vec::new(),
                 lines: Vec::new(),
                 actors: Vec::new(),
             }],
@@ -148,7 +132,6 @@ mod tests {
             height: 720,
             fps: 30,
             output: "x.mp4".to_string(),
-            assets: Vec::new(),
             actors: Vec::new(),
         }
     }
@@ -160,17 +143,8 @@ mod tests {
         assert!(v["scenes"][0]["file"].is_null());
         assert_eq!(v["fps"], 30);
         assert_eq!(v["output"], "x.mp4");
-        assert!(v.get("assets").is_none(), "no assets key without assets");
-        assert!(v["scenes"][0].get("assets").is_none());
-        let mut with = job();
-        with.assets.push(JobAsset {
-            id: "a1b2c3d4e5f6".into(),
-            file: "f.json".into(),
-            loops: false,
-            sha256: "secret-not-sent".into(),
-        });
-        let v = serde_json::to_value(with).unwrap();
-        assert_eq!(v["assets"], serde_json::json!([{"id": "a1b2c3d4e5f6", "file": "f.json", "loops": false}]));
+        assert!(v.get("assets").is_none(), "jobs carry no Lottie assets");
+        assert!(v.get("actors").is_none(), "no actors key without actors");
     }
 
     #[test]

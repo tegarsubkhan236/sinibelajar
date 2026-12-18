@@ -44,12 +44,6 @@ export function Sidebar({ view, workspaces, toolsMissing, go, openSettings }: Pr
         >
           Channel
         </button>
-        <button
-          className={`nav-item${view.page === "assets" ? " on" : ""}`}
-          onClick={() => go({ page: "assets" })}
-        >
-          Pustaka aset
-        </button>
         <button className="nav-item" onClick={openSettings}>
           Pengaturan
         </button>

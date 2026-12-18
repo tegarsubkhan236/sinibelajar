@@ -248,16 +248,14 @@ pub fn run_with(
             Err(e) => notes.push(format!("Ilustrasi {} gagal dibuat: {e}", actor.name)),
         }
     }
-    if !workspace.uses_lemo() {
-        let voiceless: Vec<&str> = roles
-            .iter()
-            .filter_map(|r| all.iter().find(|a| a.id == r.actor_id))
-            .filter(|a| a.voice_id.is_empty())
-            .map(|a| a.name.as_str())
-            .collect();
-        if !voiceless.is_empty() {
-            notes.push(format!("Pilih suara untuk: {}.", voiceless.join(", ")));
-        }
+    let voiceless: Vec<&str> = roles
+        .iter()
+        .filter_map(|r| all.iter().find(|a| a.id == r.actor_id))
+        .filter(|a| a.voice_id.is_empty())
+        .map(|a| a.name.as_str())
+        .collect();
+    if !voiceless.is_empty() {
+        notes.push(format!("Pilih suara untuk: {}.", voiceless.join(", ")));
     }
 
     Store::write_json(&dir.join(FILE), &CastFile { roles, notes })?;
@@ -528,7 +526,6 @@ pub fn run(
                         title: actor.name.clone(),
                         narration: String::new(),
                         duration_in_frames: 30,
-                        assets: Vec::new(),
                         lines: Vec::new(),
                         actors: Vec::new(),
                     }],
@@ -536,7 +533,6 @@ pub fn run(
                     height: 720,
                     fps: 30,
                     output: still.to_string_lossy().to_string(),
-                    assets: Vec::new(),
                     actors: Vec::new(),
                 };
                 render::run_node(
@@ -612,7 +608,7 @@ mod tests {
         }
     }
 
-    fn setup(engine: &str) -> (tempfile::TempDir, Store, String, String) {
+    fn setup() -> (tempfile::TempDir, Store, String, String) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("library"));
         let ws = store
@@ -626,8 +622,6 @@ mod tests {
                 aspect: Aspect::Landscape,
                 voice_id: "narator-voice".into(),
                 animation_style: "custom".into(),
-                video_engine: engine.into(),
-                lemo_style: String::new(),
                 dialogue: true,
             })
             .unwrap();
@@ -687,7 +681,7 @@ mod tests {
 
     #[test]
     fn known_names_are_picked_and_new_ones_are_made_with_claude() {
-        let (_d, store, ws, id) = setup("remotion");
+        let (_d, store, ws, id) = setup();
         let raka = existing(&store, &ws, "Raka", "v-raka");
         let asked = RefCell::new(String::new());
         run_with(
@@ -728,7 +722,7 @@ mod tests {
 
     #[test]
     fn nothing_is_asked_or_drawn_again_when_all_is_current() {
-        let (_d, store, ws, id) = setup("remotion");
+        let (_d, store, ws, id) = setup();
         existing(&store, &ws, "Raka", "v1");
         existing(&store, &ws, "Ilsa", "v2");
         let draws = RefCell::new(0);
@@ -749,9 +743,9 @@ mod tests {
 
     #[test]
     fn uploaded_pictures_are_never_drawn_over_and_their_gaps_are_noted() {
-        let (_d, store, ws, id) = setup("lemo");
-        let raka = existing(&store, &ws, "Raka", "");
-        existing(&store, &ws, "Ilsa", "");
+        let (_d, store, ws, id) = setup();
+        let raka = existing(&store, &ws, "Raka", "suara-raka");
+        existing(&store, &ws, "Ilsa", "suara-ilsa");
         let mut copy = |raw: &[u8], out: &std::path::Path, _: bool| {
             std::fs::write(out, raw).map_err(|e| e.to_string())
         };
@@ -787,9 +781,9 @@ mod tests {
 
     #[test]
     fn a_failed_drawing_is_a_note_not_a_failure() {
-        let (_d, store, ws, id) = setup("lemo");
-        existing(&store, &ws, "Raka", "");
-        existing(&store, &ws, "Ilsa", "");
+        let (_d, store, ws, id) = setup();
+        existing(&store, &ws, "Raka", "suara-raka");
+        existing(&store, &ws, "Ilsa", "suara-ilsa");
         run_with(
             &store,
             &ws,
@@ -803,8 +797,10 @@ mod tests {
         let cast = load(&store.project_dir(&ws, &id).unwrap());
         assert_eq!(cast.notes.len(), 2);
         assert!(cast.notes[0].contains("Ilustrasi Raka gagal dibuat: rusak"));
-        // A Lemo film has no voice, so no note asks for one.
-        assert!(!cast.notes.iter().any(|n| n.contains("suara")));
+        assert!(
+            !cast.notes.iter().any(|n| n.contains("suara")),
+            "both have a voice"
+        );
     }
 
     fn pictures<'a>(
@@ -993,7 +989,7 @@ mod tests {
 
     #[test]
     fn a_fallback_is_recorded_under_the_plain_key_so_the_next_run_tries_pictures_again() {
-        let (_d, store, ws, id) = setup("remotion");
+        let (_d, store, ws, id) = setup();
         let raka = existing(&store, &ws, "Raka", "v1");
         existing(&store, &ws, "Ilsa", "v2");
         let mut draw = drawing_ok(&store, &ws);
@@ -1029,7 +1025,7 @@ mod tests {
 
     #[test]
     fn a_missing_profile_fails_the_step_and_saves_nothing() {
-        let (_d, store, ws, id) = setup("remotion");
+        let (_d, store, ws, id) = setup();
         let err = run_with(
             &store,
             &ws,
@@ -1046,7 +1042,7 @@ mod tests {
 
     #[test]
     fn the_users_pick_survives_another_run_and_makes_later_steps_stale() {
-        let (_d, store, ws, id) = setup("remotion");
+        let (_d, store, ws, id) = setup();
         existing(&store, &ws, "Raka", "v1");
         existing(&store, &ws, "Ilsa", "v2");
         let other = existing(&store, &ws, "Tetua Marwa", "v3");
@@ -1089,7 +1085,7 @@ mod tests {
 
     #[test]
     fn a_new_voice_or_a_thrown_away_drawing_asks_for_new_runs() {
-        let (_d, store, ws, id) = setup("remotion");
+        let (_d, store, ws, id) = setup();
         let raka = existing(&store, &ws, "Raka", "v1");
         existing(&store, &ws, "Ilsa", "v2");
         let stranger = existing(&store, &ws, "Tetua Marwa", "v3");
@@ -1131,7 +1127,7 @@ mod tests {
 
     #[test]
     fn a_plain_narration_has_no_actors() {
-        let (_d, store, ws, id) = setup("remotion");
+        let (_d, store, ws, id) = setup();
         let path = store.project_dir(&ws, &id).unwrap().join(narration::FILE);
         let plain = Scene {
             title: "A".into(),
@@ -1161,7 +1157,7 @@ mod tests {
 
     #[test]
     fn castings_fail_when_a_speaker_has_no_actor() {
-        let (_d, store, ws, id) = setup("remotion");
+        let (_d, store, ws, id) = setup();
         let err = castings(&store, &ws, &id).unwrap_err();
         assert!(err.contains("Raka"), "got {err}");
     }

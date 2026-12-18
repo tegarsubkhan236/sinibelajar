@@ -18,7 +18,6 @@ const CELL_LABEL: Record<Cell, string> = {
   run: "berjalan",
   stale: "perlu dibuat ulang",
   empty: "belum",
-  skip: "tidak dipakai",
 };
 
 const CELL_NAMES = ["narasi", "suara", "video", "gabung", "caption", "unggah"];

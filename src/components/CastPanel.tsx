@@ -21,8 +21,6 @@ interface Props {
   ws: string;
   id: string;
   view: ProjectView;
-  /** A Lemo film has no voice, so no voice is picked per actor. */
-  voiceless: boolean;
   /** Some job is running: changes wait until it ends. */
   busy: boolean;
   /** Bumps when a job ends, so new drawings show up. */
@@ -35,7 +33,7 @@ interface Props {
  * The user can pick another actor from the workspace, give an actor a voice and ask for a new
  * drawing. The step itself (the button on the card) makes the missing actors and drawings.
  */
-export function CastPanel({ ws, id, view, voiceless, busy, tick, onView }: Props) {
+export function CastPanel({ ws, id, view, busy, tick, onView }: Props) {
   const [actors, setActors] = useState<ActorView[]>([]);
   const [voiceFor, setVoiceFor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -122,22 +120,18 @@ export function CastPanel({ ws, id, view, voiceless, busy, tick, onView }: Props
                 {entry && (
                   <>
                     <p className="muted">{entry.actor.appearance}</p>
-                    {!voiceless && (
-                      <p>
-                        Suara: {entry.actor.voice_title || (entry.actor.voice_id ? entry.actor.voice_id : "belum dipilih")}
-                      </p>
-                    )}
+                    <p>
+                      Suara: {entry.actor.voice_title || (entry.actor.voice_id ? entry.actor.voice_id : "belum dipilih")}
+                    </p>
                     <div className="form-actions">
-                      {!voiceless && (
-                        <button
-                          type="button"
-                          className="btn"
-                          disabled={busy}
-                          onClick={() => setVoiceFor(voiceFor === entry.actor.id ? null : entry.actor.id)}
-                        >
-                          {voiceFor === entry.actor.id ? "Tutup daftar suara" : "Pilih suara"}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy}
+                        onClick={() => setVoiceFor(voiceFor === entry.actor.id ? null : entry.actor.id)}
+                      >
+                        {voiceFor === entry.actor.id ? "Tutup daftar suara" : "Pilih suara"}
+                      </button>
                       <button
                         type="button"
                         className="btn btn-quiet"
@@ -181,9 +175,7 @@ export function CastPanel({ ws, id, view, voiceless, busy, tick, onView }: Props
           );
         })}
       </ul>
-      {!voiceless && (
-        <p className="muted">Baris "{NARRATOR}" dibacakan dengan suara workspace.</p>
-      )}
+      <p className="muted">Baris "{NARRATOR}" dibacakan dengan suara workspace.</p>
     </div>
   );
 }

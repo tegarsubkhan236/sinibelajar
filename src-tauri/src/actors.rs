@@ -2,8 +2,8 @@
 //! and an illustration. Kept in `<workspace>/actors/` next to `workspace.json`:
 //! `actors.json` (the list), `<id>.tsx` (the illustration as a Remotion component),
 //! `<id>.png` (a still of it for the app) and `<id>.art.json` (what the drawing was made from).
-//! With a Gemini key, or pictures the user uploaded, the illustration is a set of anime
-//! pictures in `<id>/` instead of the component (see `anime`). Uploaded pictures are marked
+//! With pictures the user uploaded, the illustration is a set of anime pictures in `<id>/`
+//! instead of the component (see `anime`). Uploaded pictures are marked
 //! in `<id>.art.json` and the actor step never draws over them.
 
 use crate::model::Actor;
@@ -140,7 +140,7 @@ pub struct ArtFiles {
 pub enum Art {
     /// A Remotion component Claude drew.
     Code(PathBuf),
-    /// Anime pictures from Gemini, one closed and one open mouth per expression.
+    /// Anime pictures the user uploaded: a closed and (optionally) open mouth per expression.
     Images(PathBuf),
     None,
 }
@@ -382,7 +382,7 @@ mod tests {
             art_is_current(&store, &ws, &raka, "gaya"),
             "never drawn over"
         );
-        assert!(art_is_current(&store, &ws, &raka, "gaya\0gemini:m"));
+        assert!(art_is_current(&store, &ws, &raka, "gaya-lain"));
         let notes = upload_notes(&store, &ws, &raka);
         assert!(
             notes[0].contains("belum lengkap") && notes[0].contains("biasa"),
@@ -433,7 +433,7 @@ mod tests {
         let raka = upsert(&store, &ws, actor("Raka")).unwrap();
         let files = art_files(&store, &ws, &raka.id).unwrap();
         fs::create_dir_all(&files.images).unwrap();
-        fs::write(files.images.join("senang.png"), b"gemini").unwrap();
+        fs::write(files.images.join("senang.png"), b"lama").unwrap();
         let mut convert = copy_convert();
         save_upload_with(&store, &ws, &raka.id, "biasa", b"a", &mut convert).unwrap();
         assert!(!files.images.join("senang.png").exists());

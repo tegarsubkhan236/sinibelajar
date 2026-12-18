@@ -56,9 +56,6 @@ export function LemoConfirm({ open, styleName, lastRun, onCancel, onConfirm }: P
           settings.lemo_budget_usd,
           true,
           null,
-          settings.gemini_image_model,
-          null,
-          false,
         );
       }
       onConfirm();

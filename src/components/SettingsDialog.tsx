@@ -23,8 +23,6 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [fishKey, setFishKey] = useState("");
-  const [geminiKey, setGeminiKey] = useState("");
-  const [forgetGemini, setForgetGemini] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [yt, setYt] = useState<YoutubeStatus | null>(null);
@@ -57,8 +55,6 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
     if (!dialog) return;
     if (open && !dialog.open) {
       setFishKey("");
-      setGeminiKey("");
-      setForgetGemini(false);
       setError(null);
       setYtSecret("");
       setYtError(null);
@@ -102,9 +98,6 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
         settings.lemo_budget_usd,
         settings.lemo_consent,
         fishKey.trim() || null,
-        settings.gemini_image_model,
-        forgetGemini ? null : geminiKey.trim() || null,
-        forgetGemini,
       );
       onClose();
     } catch (e) {
@@ -151,42 +144,6 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
               ))}
             </select>
             <small>Model berakhiran -free untuk tier developer gratis.</small>
-          </label>
-          <h3 className="dialog-sub">Aktor anime (Gemini)</h3>
-          <p className="muted">
-            Dengan API key Gemini, langkah Aktor membuat gambar anime: satu lembar karakter dan lima
-            ekspresi dengan mulut terbuka dan tertutup, sekitar 11 gambar per aktor yang dibayar ke
-            Google. Tanpa kunci, aktor tetap digambar oleh Claude.
-          </p>
-          <label className="field">
-            <span>API key Gemini</span>
-            <input
-              type="password"
-              autoComplete="off"
-              value={geminiKey}
-              disabled={forgetGemini}
-              placeholder={settings.has_gemini_key ? "Tersimpan. Isi untuk menggantinya." : "Tempel API key dari Google AI Studio"}
-              onChange={(e) => setGeminiKey(e.target.value)}
-            />
-            <small>Disimpan di Windows Credential Manager, bukan di file project.</small>
-          </label>
-          {settings.has_gemini_key && (
-            <label className="upload-check">
-              <input type="checkbox" checked={forgetGemini} onChange={(e) => setForgetGemini(e.target.checked)} />
-              <span>
-                Hapus API key Gemini
-                <small>Aktor berikutnya kembali digambar oleh Claude.</small>
-              </span>
-            </label>
-          )}
-          <label className="field">
-            <span>Model gambar Gemini</span>
-            <input
-              value={settings.gemini_image_model}
-              placeholder="gemini-nano-banana-2.1"
-              onChange={(e) => setSettings({ ...settings, gemini_image_model: e.target.value })}
-            />
-            <small>Kosongkan untuk model bawaan. Model lain memakai harga yang lain.</small>
           </label>
           <label className="field">
             <span>Model Claude</span>

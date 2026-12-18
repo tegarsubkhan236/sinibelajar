@@ -1,22 +1,19 @@
-//! Anime actors drawn by Google's image model (see `gemini`), used when the user has saved a
-//! Gemini API key. Per actor, in `<workspace>/actors/<id>/`:
-//! - `sheet.png`: a character sheet (front, side, back, faces), made from the actor's looks;
+//! Anime actors from pictures the user makes on an image website and uploads. Per actor, in
+//! `<workspace>/actors/<id>/`:
+//! - `sheet.png`: a character sheet, only a reference for the user;
 //! - `<ekspresi>.png` and `<ekspresi>-bicara.png` for each expression: the actor from the
-//!   waist up, made from the sheet, with the mouth closed and open. The plain green
-//!   background the model is asked for is cut away, so scenes can place the actor anywhere.
+//!   waist up with the mouth closed and (optionally) open. The plain background is cut away,
+//!   so scenes can place the actor anywhere.
 //!
-//! Scenes place these pictures with the same `<Aktor id ekspresi arah/>` as a Claude drawing;
-//! the renderer swaps the two mouths while the actor speaks.
+//! `web_prompt` gives the user a prompt for each picture. Scenes place these pictures with the
+//! same `<Aktor id ekspresi arah/>` as a Claude drawing; the renderer swaps the two mouths
+//! while the actor speaks.
 
-use crate::gemini::{self, Reference};
 use crate::model::Actor;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 pub const EXPRESSIONS: [&str; 5] = ["biasa", "senang", "kaget", "serius", "sedih"];
-pub const SHEET: &str = "sheet.png";
-/// One sheet, then a closed and an open mouth per expression.
-pub const IMAGES_PER_ACTOR: usize = 1 + 2 * EXPRESSIONS.len();
 
 fn expression_words(e: &str) -> &'static str {
     match e {
@@ -30,38 +27,6 @@ fn expression_words(e: &str) -> &'static str {
 
 const ORIGINAL: &str = "Original character design: do not copy or resemble any existing anime, manga, \
 cartoon or game character, and add no logos, text or watermarks.";
-
-/// The character sheet: the reference every later picture of the actor is made from.
-pub fn sheet_prompt(actor: &Actor) -> String {
-    format!(
-        "Create a character reference sheet in a modern Japanese TV anime style: clean confident line art, \
-         flat cel shading with one shadow tone, vivid but natural colors, high quality like a current \
-         broadcast anime. Character name: {name}. Appearance: {look}. Personality: {mind}. Show the same \
-         character in a front view, a side view and a back view (full body, standing), plus a row of four \
-         head shots (neutral, happy, surprised, serious). Plain white background, even lighting. {ORIGINAL}",
-        name = actor.name,
-        look = actor.appearance.replace('\n', " "),
-        mind = if actor.personality.trim().is_empty() {
-            "friendly"
-        } else {
-            actor.personality.trim()
-        },
-    )
-}
-
-/// One expression, made from the sheet, on a green background that is cut away afterwards.
-pub fn pose_prompt(actor: &Actor, expression: &str) -> String {
-    format!(
-        "Using the attached character sheet, draw {name} from the waist up, body turned a little toward \
-         the viewer's right, looking at someone to the right, mouth closed. Expression: {face}. Keep the \
-         face, hair, colors and outfit exactly as on the sheet, in the same TV anime style. The whole \
-         character fits inside the picture with some margin on the sides and top. Background: one flat \
-         pure green color (#00FF00) with no shadow, no floor and nothing else; use no green on the \
-         character. {ORIGINAL}",
-        name = actor.name,
-        face = expression_words(expression),
-    )
-}
 
 const WEB_STYLE: &str = "Modern Japanese TV anime style, clean confident line art, flat cel shading \
 with one shadow tone, vivid but natural colors, high quality like a current broadcast anime.";
@@ -122,11 +87,6 @@ pub const WEB_NEGATIVE: &str = "text, watermark, logo, signature, multiple chara
 extra limbs, deformed hands, blurry, low resolution, 3d render, photorealistic, gradient background, \
 shadow on the background, floor, scenery, green clothing, green hair, cropped head";
 
-/// The same picture with the mouth open, so the renderer can make the actor talk.
-pub const MOUTH_PROMPT: &str = "Edit the attached picture: open the character's mouth as if in the middle \
-of saying a word, a natural speaking mouth. Change nothing else at all: same pose, framing, size, position, \
-face, hair, colors, line art and the same flat pure green (#00FF00) background.";
-
 /// Where the pictures of one actor live (`<actors>/<id>/`).
 pub fn pose_files(dir: &Path, expression: &str) -> (PathBuf, PathBuf) {
     (
@@ -184,46 +144,6 @@ pub fn slot_file(dir: &Path, slot: &str) -> Option<PathBuf> {
         .iter()
         .any(|s| s == slot)
         .then(|| dir.join(format!("{slot}.png")))
-}
-
-/// Asks the image model: `(prompt, references, aspect ratio)` to image bytes.
-pub type Generate<'a> = dyn FnMut(&str, &[Reference], &str) -> Result<Vec<u8>, String> + 'a;
-/// Removes the green background: `(raw image, png out)`.
-pub type Cut<'a> = dyn FnMut(&[u8], &Path) -> Result<(), String> + 'a;
-
-/// Makes every picture of `actor` into `dir` (a new, empty folder).
-/// `generate(prompt, refs, aspect)` asks the image model; `cut(raw, png_out)` removes the
-/// green background; `progress(done, total)` follows along.
-pub fn draw_with(
-    actor: &Actor,
-    dir: &Path,
-    generate: &mut Generate,
-    cut: &mut Cut,
-    progress: &mut dyn FnMut(usize, usize),
-) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("Gagal membuat folder gambar: {e}"))?;
-    let write = |path: &Path, bytes: &[u8]| {
-        std::fs::write(path, bytes).map_err(|e| format!("Gagal menyimpan gambar: {e}"))
-    };
-    progress(0, IMAGES_PER_ACTOR);
-    let sheet = generate(&sheet_prompt(actor), &[], "16:9")?;
-    write(&dir.join(SHEET), &sheet)?;
-    let mut done = 1;
-    progress(done, IMAGES_PER_ACTOR);
-    for e in EXPRESSIONS {
-        let (closed_path, open_path) = pose_files(dir, e);
-        let closed = generate(
-            &pose_prompt(actor, e),
-            &[Reference::png(sheet.clone())],
-            "3:4",
-        )?;
-        let open = generate(MOUTH_PROMPT, &[Reference::png(closed.clone())], "3:4")?;
-        cut(&closed, &closed_path)?;
-        cut(&open, &open_path)?;
-        done += 2;
-        progress(done, IMAGES_PER_ACTOR);
-    }
-    Ok(())
 }
 
 /// Makes the plain background transparent: starting from the picture's edges, every
@@ -347,12 +267,6 @@ pub fn transparent_border(rgba: &[u8], width: usize, height: usize) -> bool {
     clear * 2 > border
 }
 
-/// Decodes any picture with ffmpeg, cuts its background and writes a PNG with transparency.
-/// A picture whose background is already transparent is only converted.
-pub fn cut_background(raw: &[u8], out: &Path) -> Result<(), String> {
-    convert_picture(raw, out, true)
-}
-
 /// Decodes any picture with ffmpeg and writes it as a PNG; with `cut`, the plain background
 /// is made transparent first (unless it already is).
 pub fn convert_picture(raw: &[u8], out: &Path, cut: bool) -> Result<(), String> {
@@ -422,30 +336,6 @@ pub fn convert_picture(raw: &[u8], out: &Path, cut: bool) -> Result<(), String> 
     result
 }
 
-/// Draws `actor` for real with Gemini into `dir`.
-pub fn draw(
-    key: &str,
-    model: &str,
-    actor: &Actor,
-    dir: &Path,
-    cancel: &std::sync::atomic::AtomicBool,
-    progress: &mut dyn FnMut(usize, usize),
-) -> Result<(), String> {
-    use std::sync::atomic::Ordering;
-    draw_with(
-        actor,
-        dir,
-        &mut |prompt, refs, aspect| {
-            if cancel.load(Ordering::SeqCst) {
-                return Err("Dibatalkan".to_string());
-            }
-            gemini::generate(key, model, prompt, refs, aspect)
-        },
-        &mut |raw, out| cut_background(raw, out),
-        progress,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,75 +349,6 @@ mod tests {
             voice_id: String::new(),
             voice_title: String::new(),
         }
-    }
-
-    #[test]
-    fn prompts_carry_the_looks_and_ask_for_an_original_tv_anime_character() {
-        let sheet = sheet_prompt(&actor());
-        assert!(sheet.contains("Raka") && sheet.contains("kacamata bulat, jas lab putih"));
-        assert!(sheet.contains("TV anime") && sheet.contains("do not copy"));
-        let pose = pose_prompt(&actor(), "kaget");
-        assert!(
-            pose.contains("surprised")
-                && pose.contains("#00FF00")
-                && pose.contains("viewer's right")
-        );
-    }
-
-    #[test]
-    fn draw_with_makes_a_sheet_then_two_mouths_per_expression_from_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("raka");
-        let mut calls: Vec<(String, usize, String)> = Vec::new();
-        let mut steps = Vec::new();
-        draw_with(
-            &actor(),
-            &target,
-            &mut |prompt, refs, aspect| {
-                calls.push((
-                    prompt.chars().take(12).collect(),
-                    refs.len(),
-                    aspect.to_string(),
-                ));
-                Ok(vec![calls.len() as u8])
-            },
-            &mut |raw, out| std::fs::write(out, raw).map_err(|e| e.to_string()),
-            &mut |done, total| steps.push((done, total)),
-        )
-        .unwrap();
-        assert_eq!(calls.len(), IMAGES_PER_ACTOR);
-        assert_eq!(calls[0].1, 0, "the sheet is made from words only");
-        assert_eq!(calls[0].2, "16:9");
-        assert!(calls[1..].iter().all(|c| c.1 == 1 && c.2 == "3:4"));
-        assert_eq!(std::fs::read(target.join(SHEET)).unwrap(), vec![1]);
-        assert!(complete(&target));
-        let (closed, open) = pose_files(&target, "biasa");
-        assert_eq!(std::fs::read(closed).unwrap(), vec![2]);
-        assert_eq!(std::fs::read(open).unwrap(), vec![3]);
-        assert_eq!(steps.last(), Some(&(IMAGES_PER_ACTOR, IMAGES_PER_ACTOR)));
-    }
-
-    #[test]
-    fn a_failed_picture_stops_the_drawing() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut n = 0;
-        let err = draw_with(
-            &actor(),
-            dir.path(),
-            &mut |_, _, _| {
-                n += 1;
-                if n == 3 {
-                    Err("kuota habis".into())
-                } else {
-                    Ok(vec![0])
-                }
-            },
-            &mut |raw, out| std::fs::write(out, raw).map_err(|e| e.to_string()),
-            &mut |_, _| {},
-        )
-        .unwrap_err();
-        assert_eq!(err, "kuota habis");
-        assert!(!complete(dir.path()));
     }
 
     /// 6x6 green picture with a 2x2 red figure in the middle, one green pixel inside it
@@ -658,7 +479,7 @@ mod tests {
     #[test]
     fn only_known_slots_take_an_upload() {
         let dir = Path::new("aktor");
-        assert_eq!(slots().len(), IMAGES_PER_ACTOR);
+        assert_eq!(slots().len(), 1 + 2 * EXPRESSIONS.len());
         assert_eq!(slot_file(dir, "sheet"), Some(dir.join("sheet.png")));
         assert_eq!(
             slot_file(dir, "kaget-bicara"),
@@ -697,7 +518,7 @@ mod tests {
             .unwrap();
         assert!(made.success());
         let out = dir.path().join("out.png");
-        cut_background(&std::fs::read(&src).unwrap(), &out).unwrap();
+        convert_picture(&std::fs::read(&src).unwrap(), &out, true).unwrap();
         let rgba = crate::process::command("ffmpeg")
             .args(["-v", "error", "-i"])
             .arg(&out)
@@ -710,7 +531,7 @@ mod tests {
         assert_eq!(rgba[(20 * 40 + 20) * 4 + 3], 255, "the figure stays");
         // Converting it again keeps it (its border is already transparent).
         let again = dir.path().join("again.png");
-        cut_background(&std::fs::read(&out).unwrap(), &again).unwrap();
+        convert_picture(&std::fs::read(&out).unwrap(), &again, true).unwrap();
         assert!(again.is_file());
         assert!(convert_picture(b"bukan gambar", &dir.path().join("x.png"), true).is_err());
     }

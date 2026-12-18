@@ -240,10 +240,6 @@ export interface Settings {
   lemo_budget_usd: number;
   lemo_consent: boolean;
   has_fish_key: boolean;
-  /** Gemini image model for anime actors. */
-  gemini_image_model: string;
-  /** A Gemini key is saved: actors become anime pictures instead of Claude drawings. */
-  has_gemini_key: boolean;
 }
 
 export interface ToolStatus {
@@ -455,9 +451,6 @@ export const api = {
     lemo_budget_usd: number,
     lemo_consent: boolean,
     fish_key: string | null,
-    gemini_image_model: string,
-    gemini_key: string | null,
-    forget_gemini_key: boolean,
   ) =>
     invoke<void>("save_settings", {
       ttsModel: tts_model,
@@ -467,9 +460,6 @@ export const api = {
       lemoBudgetUsd: lemo_budget_usd,
       lemoConsent: lemo_consent,
       fishKey: fish_key,
-      geminiImageModel: gemini_image_model,
-      geminiKey: gemini_key,
-      forgetGeminiKey: forget_gemini_key,
     }),
   checkTools: () => invoke<ToolStatus[]>("check_tools"),
   getLemoStatus: () => invoke<LemoStatus>("get_lemo_status"),

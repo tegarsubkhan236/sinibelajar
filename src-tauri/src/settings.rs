@@ -22,13 +22,6 @@ pub struct Settings {
     /// Claude reads the style guide and Remotion skills itself while writing scenes.
     #[serde(default = "default_true")]
     pub claude_reads_skills: bool,
-    /// Gemini image model for anime actors (used only when a Gemini key is saved).
-    #[serde(default = "default_image_model")]
-    pub gemini_image_model: String,
-}
-
-fn default_image_model() -> String {
-    crate::gemini::DEFAULT_MODEL.to_string()
 }
 
 fn default_true() -> bool {
@@ -42,7 +35,6 @@ impl Default for Settings {
             claude_model: String::new(),
             learn_from_channel: true,
             claude_reads_skills: true,
-            gemini_image_model: default_image_model(),
         }
     }
 }
@@ -59,10 +51,6 @@ impl Settings {
             claude_model: self.claude_model.trim().to_string(),
             learn_from_channel: self.learn_from_channel,
             claude_reads_skills: self.claude_reads_skills,
-            gemini_image_model: match self.gemini_image_model.trim() {
-                "" => default_image_model(),
-                m => m.to_string(),
-            },
         }
     }
 }
@@ -105,7 +93,6 @@ mod tests {
             claude_model: "claude-sonnet-5-5".to_string(),
             learn_from_channel: false,
             claude_reads_skills: false,
-            gemini_image_model: "gemini-3.1-flash-image".to_string(),
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), s);
@@ -143,6 +130,9 @@ mod tests {
         let loaded = load(&path);
         assert_eq!(loaded.claude_model, "x");
         assert!(!serde_json::to_string(&loaded).unwrap().contains("lemo"));
-        assert_eq!(loaded.gemini_image_model, crate::gemini::DEFAULT_MODEL);
+
+        // The Gemini option was removed; a file that still names its model loads fine.
+        std::fs::write(&path, r#"{"claude_model":"x","gemini_image_model":"m"}"#).unwrap();
+        assert_eq!(load(&path).claude_model, "x");
     }
 }

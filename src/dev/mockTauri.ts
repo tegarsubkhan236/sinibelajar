@@ -250,8 +250,6 @@ export function installMock(scenario: Scenario): void {
           learn_from_channel: true,
           claude_reads_skills: true,
           has_fish_key: true,
-          gemini_image_model: "gemini-nano-banana-2.1",
-          has_gemini_key: false,
         };
       case "list_styles":
         return [{ id: "notebook", name: "Buku tulis", summary: "Garis buku dan coretan." }];

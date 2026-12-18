@@ -7,7 +7,6 @@ mod combine;
 mod commands;
 mod export;
 mod fish;
-mod gemini;
 mod jobs;
 mod learn;
 mod model;

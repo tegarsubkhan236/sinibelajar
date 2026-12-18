@@ -16,6 +16,7 @@ import { CaptionEditor } from "../components/CaptionEditor";
 import { CastPanel, speakersOf } from "../components/CastPanel";
 import { StepCard } from "../components/StepCard";
 import { Stepper } from "../components/Stepper";
+import { ThumbnailPanel } from "../components/ThumbnailPanel";
 import { UploadPanel } from "../components/UploadPanel";
 import { formatDuration, initialStep, pipelineCells, previewFile } from "../lib/pipeline";
 
@@ -421,6 +422,7 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
               karena animasinya gagal dibuat tiga kali. Jalankan ulang untuk mencoba lagi.
             </p>
           )}
+          <ThumbnailPanel ws={ws} id={id} view={view} busy={busy} onView={setView} />
           <dl className="facts">
             <dt>Bentuk</dt>
             <dd>{workspace?.aspect ?? "–"}</dd>

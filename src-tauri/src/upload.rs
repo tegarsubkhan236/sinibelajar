@@ -497,6 +497,76 @@ fn send_thumbnail(ep: &Endpoints, token: &str, dir: &Path, video_id: &str) -> Re
     set_thumbnail(ep, token, video_id, &bytes)
 }
 
+/// How often and how long to wait for YouTube to finish a new Short before its thumbnail is
+/// sent (YouTube asks for that: thumbnails.set on a Short only after processing succeeded).
+pub const PROCESSING_CHECKS: u32 = 20;
+
+/// What YouTube says about a video's processing.
+#[derive(Debug, PartialEq)]
+enum Processing {
+    Done,
+    Busy,
+    Failed(String),
+    /// Could not ask, or the answer is unclear: send the thumbnail anyway.
+    Unknown,
+}
+
+fn processing(ep: &Endpoints, token: &str, video_id: &str) -> Processing {
+    let response = agent()
+        .get(&ep.videos)
+        .query("part", "processingDetails")
+        .query("id", video_id)
+        .header("Authorization", format!("Bearer {token}"))
+        .call();
+    let Ok(mut response) = response else {
+        return Processing::Unknown;
+    };
+    if response.status().as_u16() != 200 {
+        return Processing::Unknown;
+    }
+    let answer: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+    match answer["items"][0]["processingDetails"]["processingStatus"].as_str() {
+        Some("succeeded") => Processing::Done,
+        Some("processing") => Processing::Busy,
+        Some(other @ ("failed" | "terminated")) => Processing::Failed(other.to_string()),
+        _ => Processing::Unknown,
+    }
+}
+
+/// Waits until YouTube finished processing a new vertical video. Ok(false) when it is still
+/// busy after every check (the thumbnail is then sent anyway); Err when processing failed.
+fn wait_processed(
+    ep: &Endpoints,
+    token: &str,
+    video_id: &str,
+    pause: Duration,
+    ctx: &JobCtx,
+) -> Result<bool, String> {
+    for check in 0..PROCESSING_CHECKS {
+        match processing(ep, token, video_id) {
+            Processing::Done | Processing::Unknown => return Ok(true),
+            Processing::Failed(status) => {
+                return Err(format!(
+                    "YouTube gagal memproses video ({status}), jadi thumbnail tidak dipasang."
+                ));
+            }
+            Processing::Busy => {}
+        }
+        if ctx.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(false);
+        }
+        (ctx.progress)(
+            0.99,
+            &format!(
+                "Menunggu YouTube memproses Shorts… ({}/{PROCESSING_CHECKS})",
+                check + 1
+            ),
+        );
+        std::thread::sleep(pause);
+    }
+    Ok(false)
+}
+
 // ---- the step ----
 
 fn load_options(dir: &Path) -> UploadOptions {
@@ -586,7 +656,27 @@ pub fn run_with(
         .as_str()
         .ok_or("YouTube tidak mengembalikan ID video.")?
         .to_string();
-    let thumbnail_note = send_thumbnail(ep, token, &dir, &video_id).err();
+    // A Short takes its thumbnail only once YouTube has processed it.
+    let workspace = store.load_workspace(ws)?;
+    let mut waited_note = None;
+    let thumbnail_note = if workspace.aspect == crate::model::Aspect::Portrait {
+        (ctx.progress)(0.99, "Menunggu YouTube memproses Shorts…");
+        match wait_processed(ep, token, &video_id, retry_pause * 7, ctx) {
+            Ok(done) => {
+                if !done {
+                    waited_note = Some(
+                        "YouTube belum selesai memproses Shorts ini. Kalau thumbnail belum muncul, pasang dari YouTube Studio."
+                            .to_string(),
+                    );
+                }
+                send_thumbnail(ep, token, &dir, &video_id).err()
+            }
+            Err(e) => Some(e),
+        }
+    } else {
+        send_thumbnail(ep, token, &dir, &video_id).err()
+    };
+    let thumbnail_note = thumbnail_note.or(waited_note);
     let uploaded = Uploaded {
         thumbnail_note,
         url: format!("https://www.youtube.com/watch?v={video_id}"),
@@ -1167,6 +1257,70 @@ mod tests {
             load_options_or_default(&store.project_dir(&ws, &id).unwrap()),
             ok
         );
+    }
+
+    /// A pretend YouTube that is busy processing for `busy` checks, then done, and records the
+    /// order of what was asked.
+    fn pretend_processing(busy: u32, seen: Arc<Mutex<Vec<String>>>) -> Endpoints {
+        let base = serve(Arc::new(move |method, path, _head, _body| {
+            if method == "GET" && path.starts_with("/videos") {
+                let checks = {
+                    let mut s = seen.lock().unwrap();
+                    s.push("check".to_string());
+                    s.iter().filter(|x| *x == "check").count() as u32
+                };
+                let status = if checks > busy {
+                    "succeeded"
+                } else {
+                    "processing"
+                };
+                return Reply::new(
+                    200,
+                    json!({"items": [{"processingDetails": {"processingStatus": status}}]})
+                        .to_string(),
+                );
+            }
+            if method == "POST" && path.starts_with("/thumbnails") {
+                seen.lock().unwrap().push("thumbnail".to_string());
+                return Reply::new(200, "{}");
+            }
+            Reply::new(404, "{}")
+        }));
+        Endpoints {
+            auth: String::new(),
+            token: String::new(),
+            channels: String::new(),
+            revoke: String::new(),
+            upload: format!("{base}/upload"),
+            thumbnails: format!("{base}/thumbnails"),
+            videos: format!("{base}/videos"),
+        }
+    }
+
+    #[test]
+    fn a_short_waits_for_processing_before_its_thumbnail() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let ep = pretend_processing(2, seen.clone());
+        assert_eq!(wait_processed(&ep, "TOKEN", "VID", PAUSE, &ctx()), Ok(true));
+        assert_eq!(*seen.lock().unwrap(), ["check", "check", "check"]);
+    }
+
+    #[test]
+    fn a_short_still_busy_after_every_check_is_reported() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let ep = pretend_processing(u32::MAX, seen.clone());
+        assert_eq!(
+            wait_processed(&ep, "TOKEN", "VID", Duration::from_millis(1), &ctx()),
+            Ok(false)
+        );
+        assert_eq!(seen.lock().unwrap().len(), PROCESSING_CHECKS as usize);
+    }
+
+    #[test]
+    fn an_unreachable_processing_check_does_not_hold_the_thumbnail_back() {
+        let st = state(vec![]);
+        let ep = pretend_youtube(st);
+        assert_eq!(wait_processed(&ep, "TOKEN", "VID", PAUSE, &ctx()), Ok(true));
     }
 
     #[test]

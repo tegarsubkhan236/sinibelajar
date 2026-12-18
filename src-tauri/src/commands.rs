@@ -45,6 +45,45 @@ pub struct ProjectView {
     pub youtube_video: Option<Uploaded>,
     /// Which actor plays each speaker of a conversation, and notes from the actor step.
     pub cast: crate::cast::CastFile,
+    /// Where the thumbnail comes from and its text.
+    pub thumbnail: ThumbnailView,
+}
+
+/// The thumbnail of a project, as the app shows it.
+#[derive(Debug, Serialize)]
+pub struct ThumbnailView {
+    /// Where the current picture came from; `None` when there is none yet.
+    pub sumber: Option<crate::thumbnail::Source>,
+    /// The big text of the 3D thumbnail (empty before the first design).
+    pub teks: String,
+    pub sorot: Option<String>,
+    /// The user wrote the text themselves.
+    pub teks_pengguna: bool,
+    /// Why the 3D thumbnail could not be made (the template is used meanwhile).
+    pub catatan: Option<String>,
+    /// There is a 3D scene for the thumbnail.
+    pub ada_adegan: bool,
+    /// The user's own picture is set.
+    pub sendiri: bool,
+    /// Size of the picture in pixels.
+    pub lebar: u32,
+    pub tinggi: u32,
+}
+
+fn thumbnail_view(dir: &std::path::Path, aspect: crate::model::Aspect) -> ThumbnailView {
+    let design = crate::thumbnail::load_design(dir);
+    let (lebar, tinggi) = crate::thumbnail::pixels(aspect);
+    ThumbnailView {
+        sumber: crate::thumbnail::source(dir),
+        teks: design.teks,
+        sorot: design.sorot,
+        teks_pengguna: design.teks_pengguna,
+        catatan: design.catatan,
+        ada_adegan: dir.join(crate::thumbnail::SCENE_FILE).is_file(),
+        sendiri: dir.join(crate::thumbnail::OWN_FILE).is_file(),
+        lebar,
+        tinggi,
+    }
 }
 
 /// An actor with its illustration, as the app shows it.
@@ -174,6 +213,13 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
         upload_options: upload::load_options_or_default(&dir),
         youtube_video: upload::load_result(&dir),
         cast: crate::cast::load(&dir),
+        thumbnail: thumbnail_view(
+            &dir,
+            store
+                .load_workspace(ws)
+                .map(|w| w.aspect)
+                .unwrap_or(crate::model::Aspect::Landscape),
+        ),
     })
 }
 
@@ -253,7 +299,10 @@ fn actor_views(store: &Store, ws: &str) -> Result<Vec<ActorView>, String> {
 
 /// The workspace's actors with their illustrations.
 #[tauri::command]
-pub fn list_actors(state: State<'_, AppState>, workspace: String) -> Result<Vec<ActorView>, String> {
+pub fn list_actors(
+    state: State<'_, AppState>,
+    workspace: String,
+) -> Result<Vec<ActorView>, String> {
     actor_views(&state.store, &workspace)
 }
 
@@ -446,12 +495,179 @@ fn thumbnail_title(store: &Store, ws: &str, id: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Best effort: redraws the thumbnail when the video or the title changed.
-fn refresh_thumbnail(state: &AppState, ws: &str, id: &str) {
-    if let Ok(dir) = state.store.project_dir(ws, id) {
-        let title = thumbnail_title(&state.store, ws, id);
-        let _ = crate::thumbnail::ensure(&dir, &title, &state.renderer_dir);
+fn aspect_of(store: &Store, ws: &str) -> crate::model::Aspect {
+    store
+        .load_workspace(ws)
+        .map(|w| w.aspect)
+        .unwrap_or(crate::model::Aspect::Landscape)
+}
+
+/// Best effort: redraws the thumbnail when what it is drawn from changed.
+fn refresh_thumbnail(state: &AppState, ws: &str, id: &str) -> Result<bool, String> {
+    let dir = state.store.project_dir(ws, id)?;
+    let title = thumbnail_title(&state.store, ws, id);
+    crate::thumbnail::ensure(
+        &dir,
+        &title,
+        aspect_of(&state.store, ws),
+        &state.renderer_dir,
+    )
+}
+
+/// Asks Claude for the 3D thumbnail scene and its text (see `thumbnail.rs`). Without `force`
+/// nothing is asked when the design is still for this narration. A failure is kept as the
+/// design's note; the caller only reports it.
+fn design_thumbnail(
+    state: &AppState,
+    ws: &str,
+    id: &str,
+    model: Option<&str>,
+    cancel: &std::sync::atomic::AtomicBool,
+    force: bool,
+) -> Result<bool, String> {
+    let dir = state.store.project_dir(ws, id)?;
+    let workspace = state.store.load_workspace(ws)?;
+    let project = state.store.load_project(ws, id)?;
+    let file: NarrationFile = Store::read_json(&dir.join(narration::FILE))
+        .map_err(|_| "Narasi belum dibuat. Buat narasi dulu.".to_string())?;
+    let title = thumbnail_title(&state.store, ws, id);
+    let root = crate::styles::repo_root(&state.renderer_dir);
+    // One short call: the guide and the example are pasted, Claude gets no tools.
+    let style = scenes::style_block(&workspace, scenes::StyleMode::Paste, &root)?;
+    let style_key = scenes::style_key(&root);
+    let facts = crate::thumbnail::Facts {
+        name: &project.name,
+        title: &title,
+        scenes: &file.scenes,
+        aspect: workspace.aspect,
+        style: &style,
+        style_key: &style_key,
+    };
+    let renderer_dir = state.renderer_dir.clone();
+    let result = crate::thumbnail::design_with(
+        &dir,
+        &facts,
+        force,
+        &mut |input| {
+            crate::claude::ask(
+                crate::thumbnail::SYSTEM,
+                input,
+                crate::thumbnail::SCHEMA,
+                model,
+                cancel,
+            )
+        },
+        &mut |scene, teks, sorot, out| {
+            let job = crate::thumbnail::scene_job(scene, teks, sorot, workspace.aspect, out);
+            crate::thumbnail::draw_job(&dir, &renderer_dir, &job, cancel)
+        },
+    );
+    if let Err(e) = &result
+        && crate::thumbnail::load_design(&dir).catatan.as_deref() != Some(e.as_str())
+    {
+        let _ = crate::thumbnail::note_failure(&dir, e);
     }
+    result
+}
+
+/// Runs `work` on a worker thread while holding the single job slot (so no step writes the
+/// same files meanwhile), then returns the project as the app shows it.
+async fn with_job_slot(
+    app: AppHandle,
+    workspace: String,
+    project: String,
+    work: impl FnOnce(&AppState, &std::sync::atomic::AtomicBool) -> Result<(), String> + Send + 'static,
+) -> Result<ProjectView, String> {
+    let cancel = app.state::<AppState>().jobs.start()?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<AppState>();
+        let outcome = work(&state, &cancel);
+        state.jobs.finish();
+        outcome?;
+        project_view(&state.store, &workspace, &project)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r)
+}
+
+/// The user's own text (and yellow word) for the 3D thumbnail; redrawn at once, no Claude.
+#[tauri::command]
+pub async fn set_thumbnail_text(
+    app: AppHandle,
+    workspace: String,
+    project: String,
+    teks: String,
+    sorot: Option<String>,
+) -> Result<ProjectView, String> {
+    let (ws, id) = (workspace.clone(), project.clone());
+    with_job_slot(app, workspace, project, move |state, _| {
+        let dir = state.store.project_dir(&ws, &id)?;
+        crate::thumbnail::set_text(&dir, &teks, sorot.as_deref())?;
+        refresh_thumbnail(state, &ws, &id).map(|_| ())
+    })
+    .await
+}
+
+/// Asks Claude for a new 3D thumbnail scene (and text, unless the user wrote their own).
+#[tauri::command]
+pub async fn redesign_thumbnail(
+    app: AppHandle,
+    workspace: String,
+    project: String,
+) -> Result<ProjectView, String> {
+    let (ws, id) = (workspace.clone(), project.clone());
+    with_job_slot(app, workspace, project, move |state, cancel| {
+        let settings = settings::load(&state.settings_path);
+        let model = Some(settings.claude_model.as_str()).filter(|m| !m.is_empty());
+        design_thumbnail(state, &ws, &id, model, cancel, true)?;
+        refresh_thumbnail(state, &ws, &id).map(|_| ())
+    })
+    .await
+}
+
+/// Sets the user's own picture as the thumbnail. `data` is the file as base64 (a `data:` URL
+/// works too). It wins over the app's thumbnail until it is removed.
+#[tauri::command]
+pub async fn upload_thumbnail(
+    app: AppHandle,
+    workspace: String,
+    project: String,
+    data: String,
+) -> Result<ProjectView, String> {
+    use base64::Engine;
+    let encoded = match data.split_once(',') {
+        Some((head, rest)) if head.starts_with("data:") => rest,
+        _ => data.as_str(),
+    };
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .map_err(|_| "File gambar tidak terbaca".to_string())?;
+    let (ws, id) = (workspace.clone(), project.clone());
+    with_job_slot(app, workspace, project, move |state, _| {
+        let dir = state.store.project_dir(&ws, &id)?;
+        crate::thumbnail::save_own(&dir, &raw, aspect_of(&state.store, &ws))
+    })
+    .await
+}
+
+/// Removes the user's own picture and draws the app's thumbnail again.
+#[tauri::command]
+pub async fn remove_own_thumbnail(
+    app: AppHandle,
+    workspace: String,
+    project: String,
+) -> Result<ProjectView, String> {
+    let (ws, id) = (workspace.clone(), project.clone());
+    with_job_slot(app, workspace, project, move |state, _| {
+        let dir = state.store.project_dir(&ws, &id)?;
+        crate::thumbnail::remove_own(&dir)?;
+        // Best effort, like after a step: the picture follows when it can be drawn.
+        let _ = refresh_thumbnail(state, &ws, &id);
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -514,7 +730,7 @@ pub fn run_step(
         let model = Some(settings.claude_model.as_str()).filter(|m| !m.is_empty());
         if matches!(step, Step::Upload) {
             // The title may have been edited since the last draw.
-            refresh_thumbnail(&state, &workspace, &project);
+            let _ = refresh_thumbnail(&state, &workspace, &project);
         }
         let result = match step {
             Step::Narration => narration::run(
@@ -562,9 +778,14 @@ pub fn run_step(
             Step::Upload => upload::run(&state.store, &workspace, &project, &ctx),
         };
 
+        // After the caption Claude designs the 3D thumbnail once per narration (one short call).
+        if result.is_ok() && matches!(step, Step::Caption) {
+            (ctx.progress)(0.98, "Merancang thumbnail 3D…");
+            let _ = design_thumbnail(&state, &workspace, &project, model, &ctx.cancel, false);
+        }
         // The picture follows the video and the title. Failing to draw it never fails a step.
         if result.is_ok() && matches!(step, Step::Video | Step::Combine | Step::Caption) {
-            refresh_thumbnail(&state, &workspace, &project);
+            let _ = refresh_thumbnail(&state, &workspace, &project);
         }
         let outcome = finish_step(&state.store, &workspace, &project, step, result);
         state.jobs.finish();
@@ -917,6 +1138,6 @@ pub fn export_package(
     workspace: String,
     project: String,
 ) -> Result<String, String> {
-    refresh_thumbnail(&state, &workspace, &project);
+    let _ = refresh_thumbnail(&state, &workspace, &project);
     crate::export::run(&state.store, &workspace, &project).map(|p| p.to_string_lossy().into_owned())
 }

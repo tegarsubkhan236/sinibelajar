@@ -1,6 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText, type Actor, type ActorView } from "../api";
+import { ActorPictures } from "./ActorPictures";
 import { VoicePicker } from "./VoicePicker";
 
 const EMPTY: Actor = { id: "", name: "", appearance: "", personality: "", voice_id: "", voice_title: "" };
@@ -83,6 +84,7 @@ export function ActorLibrary({ ws }: { ws: string }) {
                   Hapus
                 </button>
               </div>
+              <ActorPictures ws={ws} entry={a} busy={false} onActors={setActors} />
               {voiceFor === a.actor.id && (
                 <VoicePicker
                   selected={a.actor.voice_id}

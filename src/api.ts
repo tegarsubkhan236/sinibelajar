@@ -41,6 +41,27 @@ export interface ActorView {
   /** Absolute path of the drawing's still, when there is one. */
   still: string | null;
   still_version: number | null;
+  /** The pictures are the user's own uploads: the actor step does not draw over them. */
+  uploaded: boolean;
+  /** One slot per picture the user makes elsewhere and uploads, with its prompt. */
+  pictures: PictureSlot[];
+  /** What an image website should keep out of every picture. */
+  negative_prompt: string;
+  /** What is still missing from the uploads. */
+  picture_notes: string[];
+}
+
+export interface PictureSlot {
+  /** `sheet`, an expression, or `<expression>-bicara`. */
+  slot: string;
+  label: string;
+  /** English prompt to paste into an image website. */
+  prompt: string;
+  /** The video works without it. */
+  optional: boolean;
+  /** The uploaded picture (absolute path), when there is one. */
+  path: string | null;
+  version: number | null;
 }
 
 export interface Line {
@@ -400,6 +421,9 @@ export const api = {
   deleteActor: (workspace: string, id: string) => invoke<ActorView[]>("delete_actor", { workspace, id }),
   redrawActor: (workspace: string, id: string, project: string | null = null) =>
     invoke<ActorView[]>("redraw_actor", { workspace, id, project }),
+  /** `data` is the picture file as a data URL; poses get their plain background cut. */
+  uploadActorPicture: (workspace: string, id: string, slot: string, data: string) =>
+    invoke<ActorView[]>("upload_actor_picture", { workspace, id, slot, data }),
   setCastRole: (workspace: string, project: string, speaker: string, actor: string) =>
     invoke<ProjectView>("set_cast_role", { workspace, project, speaker, actor }),
   listWorkspaces: () => invoke<Workspace[]>("list_workspaces"),

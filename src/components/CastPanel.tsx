@@ -1,6 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText, NARRATOR, type ActorView, type ProjectView, type Scene } from "../api";
+import { ActorPictures } from "./ActorPictures";
 import { VoicePicker } from "./VoicePicker";
 
 /** Every speaker of the narration except the narrator, in the order they first speak. */
@@ -152,6 +153,13 @@ export function CastPanel({ ws, id, view, voiceless, busy, tick, onView }: Props
                         Gambar ulang
                       </button>
                     </div>
+                    <ActorPictures
+                      ws={ws}
+                      entry={entry}
+                      busy={busy}
+                      onActors={setActors}
+                      onUploaded={() => void act(async () => onView(await api.getProject(ws, id)))}
+                    />
                     {voiceFor === entry.actor.id && (
                       <VoicePicker
                         selected={entry.actor.voice_id}

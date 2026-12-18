@@ -59,6 +59,69 @@ pub struct ActorView {
     pub still: Option<String>,
     /// Modified time of the still in ms, so the picture refreshes after a new drawing.
     pub still_version: Option<u64>,
+    /// The pictures are the user's own uploads: the actor step does not draw over them.
+    pub uploaded: bool,
+    /// One slot per picture the user can make elsewhere and upload, with its prompt.
+    pub pictures: Vec<PictureSlot>,
+    /// What an image website should keep out of every picture.
+    pub negative_prompt: String,
+    /// What is still missing from the uploads, in the user's words.
+    pub picture_notes: Vec<String>,
+}
+
+/// One picture of an actor: the prompt to make it elsewhere and the file once uploaded.
+#[derive(Debug, Serialize)]
+pub struct PictureSlot {
+    /// `sheet`, an expression, or `<expression>-bicara` (`anime::slots`).
+    pub slot: String,
+    pub label: String,
+    pub prompt: String,
+    /// The video works without it.
+    pub optional: bool,
+    /// The uploaded picture (absolute path), when there is one.
+    pub path: Option<String>,
+    pub version: Option<u64>,
+}
+
+/// Uploaded pictures can be large phone photos; anything past this is not a picture.
+const MAX_PICTURE_BYTES: usize = 20 * 1024 * 1024;
+
+fn picture_label(slot: &str) -> String {
+    let name = |e: &str| match e {
+        "biasa" => "Biasa",
+        "senang" => "Senang",
+        "kaget" => "Kaget",
+        "serius" => "Serius",
+        "sedih" => "Sedih",
+        _ => "",
+    };
+    match slot {
+        "sheet" => "Lembar karakter (acuan)".to_string(),
+        s => match s.strip_suffix("-bicara") {
+            Some(e) => format!("{}, mulut terbuka", name(e)),
+            None => format!("{}, mulut tertutup", name(s)),
+        },
+    }
+}
+
+fn picture_slots(actor: &Actor, images: &std::path::Path) -> Vec<PictureSlot> {
+    crate::anime::slots()
+        .into_iter()
+        .map(|slot| {
+            let file = crate::anime::slot_file(images, &slot);
+            let version = file.as_deref().and_then(file_version);
+            PictureSlot {
+                label: picture_label(&slot),
+                prompt: crate::anime::web_prompt(actor, &slot).unwrap_or_default(),
+                optional: slot == "sheet" || slot.ends_with("-bicara"),
+                path: file
+                    .filter(|_| version.is_some())
+                    .map(|f| f.to_string_lossy().to_string()),
+                version,
+                slot,
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Serialize)]
@@ -183,12 +246,21 @@ fn actor_views(store: &Store, ws: &str) -> Result<Vec<ActorView>, String> {
     crate::actors::load(store, ws)?
         .into_iter()
         .map(|actor| {
-            let still = crate::actors::art_files(store, ws, &actor.id)?.still;
-            let version = file_version(&still);
+            let files = crate::actors::art_files(store, ws, &actor.id)?;
+            let version = file_version(&files.still);
+            let uploaded = crate::actors::is_uploaded(store, ws, &actor.id);
             Ok(ActorView {
-                actor,
-                still: version.map(|_| still.to_string_lossy().to_string()),
+                still: version.map(|_| files.still.to_string_lossy().to_string()),
                 still_version: version,
+                uploaded,
+                pictures: picture_slots(&actor, &files.images),
+                negative_prompt: crate::anime::WEB_NEGATIVE.to_string(),
+                picture_notes: if uploaded {
+                    crate::actors::upload_notes(store, ws, &actor)
+                } else {
+                    Vec::new()
+                },
+                actor,
             })
         })
         .collect()
@@ -243,6 +315,44 @@ pub fn redraw_actor(
     crate::actors::forget_art(&state.store, &workspace, &id)?;
     if let Some(project) = project {
         crate::cast::needs_drawing(&state.store, &workspace, &project)?;
+    }
+    actor_views(&state.store, &workspace)
+}
+
+/// Saves a picture the user made on another website into one slot of an actor. `data` is
+/// the file as base64 (a `data:` URL works too). Projects that use the actor need their
+/// later steps run again, so the video shows the new picture.
+#[tauri::command]
+pub fn upload_actor_picture(
+    state: State<'_, AppState>,
+    workspace: String,
+    id: String,
+    slot: String,
+    data: String,
+) -> Result<Vec<ActorView>, String> {
+    use base64::Engine;
+    let encoded = match data.split_once(',') {
+        Some((head, rest)) if head.starts_with("data:") => rest,
+        _ => data.as_str(),
+    };
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .map_err(|_| "File gambar tidak terbaca".to_string())?;
+    if raw.len() > MAX_PICTURE_BYTES {
+        return Err(
+            "Gambar terlalu besar (lebih dari 20 MB). Perkecil dulu lalu unggah lagi.".into(),
+        );
+    }
+    crate::actors::save_upload_with(
+        &state.store,
+        &workspace,
+        &id,
+        &slot,
+        &raw,
+        &mut crate::anime::convert_picture,
+    )?;
+    for project in state.store.list_projects(&workspace)? {
+        crate::cast::actor_changed(&state.store, &workspace, &project.id, &id)?;
     }
     actor_views(&state.store, &workspace)
 }

@@ -97,6 +97,7 @@ pub fn run() {
             commands::save_actor,
             commands::delete_actor,
             commands::redraw_actor,
+            commands::upload_actor_picture,
             commands::set_cast_role,
         ])
         .run(tauri::generate_context!())

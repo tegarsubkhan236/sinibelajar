@@ -1660,3 +1660,51 @@ button.link {
 .stepper-item.cell-skip .stepper-dot {
   border-style: dashed;
 }
+
+/* An actor's own pictures: a prompt per picture to copy, and an upload button beside it. */
+.actor-pictures {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.actor-pictures-head,
+.picture-prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.picture-prompt textarea {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.picture-slots {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.picture-slot {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.picture-thumb {
+  width: 72px;
+  height: 72px;
+}
+
+label.btn.disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}

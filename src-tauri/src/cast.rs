@@ -223,6 +223,11 @@ pub fn run_with(
             .iter()
             .find(|a| a.id == role.actor_id)
             .expect("role actor exists");
+        // Pictures the user uploaded are theirs: never drawn over, only reported on.
+        if actors::is_uploaded(store, ws, &actor.id) {
+            notes.extend(actors::upload_notes(store, ws, actor));
+            continue;
+        }
         if actors::art_is_current(store, ws, actor, style_key) {
             continue;
         }
@@ -740,6 +745,44 @@ mod tests {
         run_with(&store, &ws, &id, &ctx(), "gaya-lain", never, &mut counting).unwrap();
         assert_eq!(*draws.borrow(), 4, "a new style draws again");
         assert!(load(&store.project_dir(&ws, &id).unwrap()).notes.is_empty());
+    }
+
+    #[test]
+    fn uploaded_pictures_are_never_drawn_over_and_their_gaps_are_noted() {
+        let (_d, store, ws, id) = setup("lemo");
+        let raka = existing(&store, &ws, "Raka", "");
+        existing(&store, &ws, "Ilsa", "");
+        let mut copy = |raw: &[u8], out: &std::path::Path, _: bool| {
+            std::fs::write(out, raw).map_err(|e| e.to_string())
+        };
+        actors::save_upload_with(&store, &ws, &raka.id, "biasa", b"p", &mut copy).unwrap();
+        let drawn = RefCell::new(Vec::new());
+        let mut draw = drawing_ok(&store, &ws);
+        let mut tracking = |a: &Actor, p: &mut dyn FnMut(f32, &str)| {
+            drawn.borrow_mut().push(a.name.clone());
+            draw(a, p)
+        };
+        run_with(
+            &store,
+            &ws,
+            &id,
+            &ctx(),
+            "g",
+            |_| unreachable!(),
+            &mut tracking,
+        )
+        .unwrap();
+        assert_eq!(
+            *drawn.borrow(),
+            vec!["Ilsa".to_string()],
+            "Raka is the user's"
+        );
+        let notes = load(&store.project_dir(&ws, &id).unwrap()).notes;
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains("Gambar unggahan Raka belum lengkap"),
+            "{notes:?}"
+        );
     }
 
     #[test]

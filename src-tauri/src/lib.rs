@@ -76,6 +76,10 @@ pub fn run() {
             commands::delete_actor,
             commands::redraw_actor,
             commands::upload_actor_picture,
+            commands::set_thumbnail_text,
+            commands::redesign_thumbnail,
+            commands::upload_thumbnail,
+            commands::remove_own_thumbnail,
             commands::set_cast_role,
         ])
         .run(tauri::generate_context!())

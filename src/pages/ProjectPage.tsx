@@ -16,6 +16,8 @@ import { CaptionEditor } from "../components/CaptionEditor";
 import { CastPanel, speakersOf } from "../components/CastPanel";
 import { StepCard } from "../components/StepCard";
 import { Stepper } from "../components/Stepper";
+import { useConfirm } from "../components/ConfirmDialog";
+import { ThumbnailPanel } from "../components/ThumbnailPanel";
 import { UploadPanel } from "../components/UploadPanel";
 import { formatDuration, initialStep, pipelineCells, previewFile } from "../lib/pipeline";
 
@@ -77,12 +79,13 @@ interface Props {
   startJob: StartJob;
 }
 
-export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
+export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
   const [view, setView] = useState<ProjectView | null>(null);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [sel, setSel] = useState<Step | null>(null);
   const [prompt, setPrompt] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [confirm, confirmDialog] = useConfirm();
   const promptLoadedFor = useRef<string | null>(null);
   const [chain, setChain] = useState(false);
   const jobRef = useRef(job);
@@ -166,6 +169,27 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
     void api.cancelJob();
   }
 
+  async function removeProject(name: string) {
+    const yes = await confirm({
+      title: "Hapus project?",
+      message: (
+        <p>
+          Project <strong>{name}</strong> dan semua hasilnya (narasi, suara, video, thumbnail) dihapus dari
+          komputer ini. Video yang sudah ada di YouTube tidak ikut terhapus.
+        </p>
+      ),
+      confirmLabel: "Hapus project",
+      danger: true,
+    });
+    if (!yes) return;
+    try {
+      await api.deleteProject(ws, id);
+      go({ page: "workspace", ws });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
   async function run(step: Step): Promise<boolean> {
     setError(null);
     if (
@@ -211,16 +235,27 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
     <>
       <div className="page-head">
         <h1>{project.name}</h1>
-        {AUTO.some((s) => project.steps[s].status !== "done") &&
-          (chain ? (
-            <button type="button" className="btn" onClick={stopChain}>
-              Hentikan antrean
-            </button>
-          ) : (
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={startChain}>
-              Jalankan semua
-            </button>
-          ))}
+        <div className="form-actions">
+          <button
+            type="button"
+            className="btn btn-quiet btn-danger-quiet"
+            disabled={busy || chain}
+            title={busy ? "Tunggu proses yang berjalan selesai" : undefined}
+            onClick={() => void removeProject(project.name)}
+          >
+            Hapus project
+          </button>
+          {AUTO.some((s) => project.steps[s].status !== "done") &&
+            (chain ? (
+              <button type="button" className="btn" onClick={stopChain}>
+                Hentikan antrean
+              </button>
+            ) : (
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={startChain}>
+                Jalankan semua
+              </button>
+            ))}
+        </div>
       </div>
 
       {error && (
@@ -421,6 +456,7 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
               karena animasinya gagal dibuat tiga kali. Jalankan ulang untuk mencoba lagi.
             </p>
           )}
+          <ThumbnailPanel ws={ws} id={id} view={view} busy={busy} onView={setView} />
           <dl className="facts">
             <dt>Bentuk</dt>
             <dd>{workspace?.aspect ?? "–"}</dd>
@@ -441,6 +477,7 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
           </dl>
         </aside>
       </div>
+      {confirmDialog}
     </>
   );
 }

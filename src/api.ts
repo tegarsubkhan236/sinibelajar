@@ -120,6 +120,26 @@ export interface ProjectView {
   upload_options: UploadOptions;
   youtube_video: Uploaded | null;
   cast: CastFile;
+  thumbnail: ThumbnailView;
+}
+
+/** Where the thumbnail came from: the user's own picture, the 3D scene, the title template or a plain video frame. */
+export type ThumbnailSource = "sendiri" | "adegan" | "templat" | "bingkai";
+
+export interface ThumbnailView {
+  sumber: ThumbnailSource | null;
+  /** The big text on the 3D thumbnail. */
+  teks: string;
+  /** The word shown in yellow. */
+  sorot: string | null;
+  /** The text was written by the user, so a new design keeps it. */
+  teks_pengguna: boolean;
+  /** Why the 3D thumbnail could not be made. */
+  catatan: string | null;
+  ada_adegan: boolean;
+  sendiri: boolean;
+  lebar: number;
+  tinggi: number;
 }
 
 export interface VideoStats {
@@ -301,6 +321,17 @@ export const api = {
     invoke<void>("delete_project", { workspace, project }),
   getProject: (workspace: string, project: string) =>
     invoke<ProjectView>("get_project", { workspace, project }),
+  /** The user's own text for the 3D thumbnail; redrawn at once without asking Claude. */
+  setThumbnailText: (workspace: string, project: string, teks: string, sorot: string | null) =>
+    invoke<ProjectView>("set_thumbnail_text", { workspace, project, teks, sorot }),
+  /** Asks Claude for a new 3D thumbnail scene (one short call). */
+  redesignThumbnail: (workspace: string, project: string) =>
+    invoke<ProjectView>("redesign_thumbnail", { workspace, project }),
+  /** `data` is the picture file as a data URL. It wins over the app's thumbnail. */
+  uploadThumbnail: (workspace: string, project: string, data: string) =>
+    invoke<ProjectView>("upload_thumbnail", { workspace, project, data }),
+  removeOwnThumbnail: (workspace: string, project: string) =>
+    invoke<ProjectView>("remove_own_thumbnail", { workspace, project }),
   runStep: (
     workspace: string,
     project: string,

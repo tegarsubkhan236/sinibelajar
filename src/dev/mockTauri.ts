@@ -120,6 +120,17 @@ function view(p: Project): ProjectView {
     video_version: p.steps.video.status === "empty" ? null : 1,
     final_version: allDone ? 1 : null,
     thumbnail_version: null,
+    thumbnail: {
+      sumber: p.steps.caption.status === "done" ? "adegan" : null,
+      teks: p.steps.caption.status === "done" ? "Kenapa Hujan Turun?" : "",
+      sorot: p.steps.caption.status === "done" ? "Hujan" : null,
+      teks_pengguna: false,
+      catatan: null,
+      ada_adegan: p.steps.caption.status === "done",
+      sendiri: false,
+      lebar: 1920,
+      tinggi: 1080,
+    },
     upload_updates: false,
     caption:
       p.steps.caption.status === "empty"
@@ -258,11 +269,18 @@ export function installMock(scenario: Scenario): void {
       case "redraw_actor":
       case "upload_actor_picture":
         return ACTORS;
+      case "set_thumbnail_text":
+      case "redesign_thumbnail":
+      case "upload_thumbnail":
+      case "remove_own_thumbnail":
       case "set_cast_role": {
         const found = (PROJECTS[args.workspace as string] ?? []).find((p) => p.id === args.project);
         if (!found) throw "Project tidak ditemukan";
         return view(found);
       }
+      case "delete_workspace":
+      case "delete_project":
+        return null;
       case "save_workspace":
         return { ...(args.workspace as Workspace), id: "ws-new" };
       default:

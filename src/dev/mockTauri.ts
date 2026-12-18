@@ -297,6 +297,8 @@ export function installMock(scenario: Scenario): void {
           lemo_budget_usd: 10,
           lemo_consent: false,
           has_fish_key: true,
+          gemini_image_model: "gemini-nano-banana-2.1",
+          has_gemini_key: false,
         };
       case "list_styles":
         return [{ id: "notebook", name: "Buku tulis", summary: "Garis buku dan coretan." }];

@@ -1,13 +1,15 @@
 //! Step 2, actors: links every speaker of a conversation to one of the workspace's actors.
 //! Speakers whose name matches an actor get that actor; the rest are made up by Claude from
 //! the script (looks and personality) and added to the workspace, so the next episode can
-//! use them again. Every actor then gets an illustration: a Remotion component Claude draws
-//! once (`actors::art_files`), which scenes place with `<Aktor id="..."/>`.
+//! use them again. Every actor then gets an illustration, which scenes place with
+//! `<Aktor id="..."/>`: anime pictures from Google's image model when the user saved a
+//! Gemini key (`anime`), else a Remotion component Claude draws once (`actors::art_files`).
 //! The user can pick another actor for a speaker afterwards ([`set_role`]); the voice is
 //! chosen per actor. A plain narration (no conversation) has no actors, so the step is done
 //! at once.
 
 use crate::actors;
+use crate::anime;
 use crate::claude;
 use crate::jobs::JobCtx;
 use crate::model::{Actor, Scene, Step, StepStatus, Workspace};
@@ -122,6 +124,9 @@ fn scenes_of(dir: &Path) -> Result<Vec<Scene>, String> {
     )
 }
 
+/// Draws one actor's illustration files, reporting `(fraction, message)` along the way.
+pub type Draw<'a> = dyn FnMut(&Actor, &mut dyn FnMut(f32, &str)) -> Result<(), String> + 'a;
+
 /// Same as [`run`], with Claude's profiles and the drawing injected for tests.
 /// `draw` writes the actor's illustration files; `style_key` says which style it is for.
 pub fn run_with(
@@ -131,7 +136,7 @@ pub fn run_with(
     ctx: &JobCtx,
     style_key: &str,
     ask_profiles: impl FnOnce(&str) -> Result<Value, String>,
-    draw: &mut dyn FnMut(&Actor) -> Result<(), String>,
+    draw: &mut Draw,
 ) -> Result<(), String> {
     let workspace = store.load_workspace(ws)?;
     let dir = store.project_dir(ws, id)?;
@@ -209,11 +214,12 @@ pub fn run_with(
         if actors::art_is_current(store, ws, actor, style_key) {
             continue;
         }
-        (ctx.progress)(
-            0.15 + 0.8 * i as f32 / count as f32,
-            &format!("Menggambar {}…", actor.name),
-        );
-        match draw(actor) {
+        let base = 0.15 + 0.8 * i as f32 / count as f32;
+        (ctx.progress)(base, &format!("Menggambar {}…", actor.name));
+        let mut sub = |part: f32, message: &str| {
+            (ctx.progress)(base + 0.8 / count as f32 * part.clamp(0.0, 1.0), message)
+        };
+        match draw(actor, &mut sub) {
             Ok(()) => actors::mark_art(store, ws, &actor.id, &actors::art_hash(actor, style_key))?,
             // An illustration that failed is not worth losing the cast over: scenes draw the
             // actor from its description instead, and the next run tries again.
@@ -350,8 +356,30 @@ pub fn draw_input(style: &str, actor: &Actor, previous_error: Option<&str>) -> S
     input
 }
 
-/// Runs the step for real: Claude for the profiles and the drawings, the renderer to check
-/// each drawing and make its still.
+/// Moves a finished set of anime pictures into the actor's folder and makes its still.
+/// The Claude drawing, if any, goes: the pictures replace it.
+fn keep_pictures(files: &actors::ArtFiles, made: &Path) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("Gagal menyimpan gambar aktor: {e}");
+    if files.images.exists() {
+        std::fs::remove_dir_all(&files.images).map_err(fail)?;
+    }
+    if std::fs::rename(made, &files.images).is_err() {
+        // Another drive: copy instead.
+        std::fs::create_dir_all(&files.images).map_err(fail)?;
+        for entry in std::fs::read_dir(made).map_err(fail)? {
+            let entry = entry.map_err(fail)?;
+            std::fs::copy(entry.path(), files.images.join(entry.file_name())).map_err(fail)?;
+        }
+    }
+    std::fs::copy(anime::pose_files(&files.images, "biasa").0, &files.still).map_err(fail)?;
+    if files.code.exists() {
+        std::fs::remove_file(&files.code).map_err(fail)?;
+    }
+    Ok(())
+}
+
+/// Runs the step for real: Claude for the profiles; Gemini (with `gemini` = key and model)
+/// or Claude and the renderer for the drawings.
 pub fn run(
     store: &Store,
     ws: &str,
@@ -359,6 +387,7 @@ pub fn run(
     ctx: &JobCtx,
     renderer_dir: &Path,
     claude_model: Option<&str>,
+    gemini: Option<(&str, &str)>,
 ) -> Result<(), String> {
     let workspace = store.load_workspace(ws)?;
     let root = styles::repo_root(renderer_dir);
@@ -369,6 +398,11 @@ pub fn run(
     };
     let style = scenes::style_block(&workspace, mode, &root)?;
     let key = scenes::style_key(&workspace, &root);
+    // Pictures from another source or model are made again.
+    let key = match gemini {
+        Some((_, model)) => format!("{key}\0gemini:{model}"),
+        None => key,
+    };
     let cancel = &*ctx.cancel;
     let work = store.project_dir(ws, id)?.join("staging").join("actors");
     std::fs::create_dir_all(&work).map_err(|e| format!("Gagal membuat folder kerja: {e}"))?;
@@ -380,8 +414,19 @@ pub fn run(
         ctx,
         &key,
         |input| claude::ask(PROFILE_SYSTEM, input, PROFILE_SCHEMA, claude_model, cancel),
-        &mut |actor| {
+        &mut |actor, progress| {
             let files = actors::art_files(store, ws, &actor.id)?;
+            if let Some((api_key, model)) = gemini {
+                let made = work.join(&actor.id);
+                let _ = std::fs::remove_dir_all(&made);
+                anime::draw(api_key, model, actor, &made, cancel, &mut |done, total| {
+                    progress(
+                        done as f32 / total as f32,
+                        &format!("Menggambar {} dengan Gemini ({done}/{total})…", actor.name),
+                    )
+                })?;
+                return keep_pictures(&files, &made);
+            }
             let draft = work.join(format!("{}.tsx", actor.id));
             let still = work.join(format!("{}.png", actor.id));
             let code = scenes::generate_with_retry(
@@ -432,6 +477,11 @@ pub fn run(
                 .map_err(|e| format!("Gagal menyimpan gambar: {e}"))?;
             std::fs::copy(&still, &files.still)
                 .map_err(|e| format!("Gagal menyimpan gambar: {e}"))?;
+            // A Claude drawing replaces older anime pictures (the key was removed).
+            if files.images.exists() {
+                std::fs::remove_dir_all(&files.images)
+                    .map_err(|e| format!("Gagal menghapus gambar lama: {e}"))?;
+            }
             Ok(())
         },
     );
@@ -521,9 +571,12 @@ mod tests {
         json!({"actors": names.iter().map(|n| json!({"name": n, "appearance": format!("tampilan {n}"), "personality": "ramah"})).collect::<Vec<_>>()})
     }
 
-    fn drawing_ok(store: &Store, ws: &str) -> impl FnMut(&Actor) -> Result<(), String> {
+    fn drawing_ok(
+        store: &Store,
+        ws: &str,
+    ) -> impl FnMut(&Actor, &mut dyn FnMut(f32, &str)) -> Result<(), String> {
         let (store_root, ws) = (store.workspace_dir(ws).unwrap(), ws.to_string());
-        move |a: &Actor| {
+        move |a: &Actor, _: &mut dyn FnMut(f32, &str)| {
             let _ = &ws;
             let d = store_root.join(actors::DIR);
             std::fs::create_dir_all(&d).unwrap();
@@ -580,9 +633,9 @@ mod tests {
         existing(&store, &ws, "Ilsa", "v2");
         let draws = RefCell::new(0);
         let mut draw = drawing_ok(&store, &ws);
-        let mut counting = |a: &Actor| {
+        let mut counting = |a: &Actor, p: &mut dyn FnMut(f32, &str)| {
             *draws.borrow_mut() += 1;
-            draw(a)
+            draw(a, p)
         };
         let never = |_: &str| -> Result<Value, String> { panic!("no new actors") };
         run_with(&store, &ws, &id, &ctx(), "gaya", never, &mut counting).unwrap();
@@ -606,7 +659,7 @@ mod tests {
             &ctx(),
             "g",
             |_| unreachable!(),
-            &mut |_| Err("rusak".into()),
+            &mut |_, _| Err("rusak".into()),
         )
         .unwrap();
         let cast = load(&store.project_dir(&ws, &id).unwrap());
@@ -626,7 +679,7 @@ mod tests {
             &ctx(),
             "g",
             |_| Ok(profiles(&["Raka"])),
-            &mut |_| Ok(()),
+            &mut |_, _| Ok(()),
         )
         .unwrap_err();
         assert!(err.contains("Ilsa"), "got {err}");
@@ -742,7 +795,7 @@ mod tests {
             &ctx(),
             "g",
             |_| unreachable!(),
-            &mut |_| unreachable!(),
+            &mut |_, _| unreachable!(),
         )
         .unwrap();
         assert!(castings(&store, &ws, &id).unwrap().is_empty());

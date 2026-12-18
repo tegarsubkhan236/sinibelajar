@@ -14,6 +14,17 @@ No questions were asked back; these defaults were chosen and can be changed.
 - **Voices.** Each actor has its own Fish Audio voice (picked with the same `VoicePicker`). A conversation scene is synthesized per line (cached by content hash like before) and joined with ffmpeg (0.35 s pause between lines). An actor without a voice stops the audio step with a clear message, rather than letting Fish pick a random voice per line.
 - **Lemo** (no voice): the cast step still runs (for the actor list and drawings in the app); the Lemo brief gets each character's name and looks and asks for a character sheet first.
 
+## Anime actors with Gemini (added 2026-12-18)
+
+The user found code-drawn actors too plain and wants TV-anime quality, with original characters only.
+With a Gemini API key in Settings, the cast step asks Google's image model (Nano Banana, through
+generateContent) for one character sheet per actor, then per expression (biasa, senang, kaget,
+serius, sedih) a waist-up picture on a green screen made from the sheet and an edit with the mouth
+open: 11 pictures per actor, about $0.37 to $0.74 per actor at Google's listed prices. The green is
+removed in Rust. In the video the pictures move like a motion comic: the mouth picture swaps while the
+actor speaks, the body bobs a little, and the picture is mirrored to face left. There is no blinking.
+Without a key nothing changes: Claude draws the actor as code. Scene backgrounds stay drawn by Claude.
+
 ## Not done
 
 - No per-line emotion or speed for TTS.

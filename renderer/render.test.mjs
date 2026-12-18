@@ -156,3 +156,39 @@ test("a line for an actor the job does not carry is refused", SLOW, async () => 
   assert.equal(r.code, 1);
   assert.match(r.last.message, /Waktu bicara/);
 });
+
+test("render places a picture actor that speaks on its lines", SLOW, async () => {
+  const r = await runRenderer("render", {
+    scenes: [
+      {
+        file: fixture("with-actor.tsx"),
+        title: "T",
+        narration: "N",
+        durationInFrames: 30,
+        lines: [{ actor: "raka", from: 0, to: 20 }],
+      },
+    ],
+    actors: [{ id: "raka", images: { biasa: { diam: fixture("pose-diam.png"), bicara: fixture("pose-bicara.png") } } }],
+  });
+  assert.equal(r.code, 0, JSON.stringify(r.last));
+  assert.ok(fs.statSync(r.output).size > 0);
+});
+
+test("a picture actor without its plain expression is refused", SLOW, async () => {
+  const r = await runRenderer("render", {
+    scenes: [{ file: fixture("good.tsx"), title: "T", narration: "N", durationInFrames: 30 }],
+    actors: [{ id: "raka", images: { senang: { diam: fixture("pose-diam.png"), bicara: fixture("pose-bicara.png") } } }],
+  });
+  assert.equal(r.code, 1);
+  assert.match(r.last.message, /Gambar aktor raka tidak ditemukan/);
+});
+
+test("a picture actor with an unknown expression is refused", SLOW, async () => {
+  const pose = { diam: fixture("pose-diam.png"), bicara: fixture("pose-bicara.png") };
+  const r = await runRenderer("render", {
+    scenes: [{ file: fixture("good.tsx"), title: "T", narration: "N", durationInFrames: 30 }],
+    actors: [{ id: "raka", images: { biasa: pose, marah: pose } }],
+  });
+  assert.equal(r.code, 1);
+  assert.match(r.last.message, /Ekspresi aktor raka tidak dikenal/);
+});

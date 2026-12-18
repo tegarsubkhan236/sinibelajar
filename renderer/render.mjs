@@ -3,7 +3,7 @@
 // job.json: { scenes: [{ file: string|null, title, narration, durationInFrames,
 //                        lines?: [{ actor, from, to }] }],
 //             width, height, fps, output, assets?: [{ id, file, loops }],
-//             actors?: [{ id, file }] }
+//             actors?: [{ id, file } | { id, images: { <ekspresi>: { diam, bicara } } }] }
 //   file === null renders the plain Fallback scene for that entry.
 //   assets are Lottie JSON files from the app's library; scenes place them with
 //   `import { Aset } from "./aset"` and `<Aset id="..."/>`.
@@ -70,7 +70,8 @@ function readJob(file) {
   if (!Array.isArray(job.actors)) throw new Error("Daftar aktor tidak valid.");
   for (const a of job.actors) {
     if (typeof a?.id !== "string" || !ACTOR_ID.test(a.id)) throw new Error("Id aktor tidak valid.");
-    if (typeof a.file !== "string" || !fs.existsSync(a.file)) throw new Error(`Gambar aktor ${a.id} tidak ditemukan.`);
+    if (a.images !== undefined) checkPictures(a);
+    else if (typeof a.file !== "string" || !fs.existsSync(a.file)) throw new Error(`Gambar aktor ${a.id} tidak ditemukan.`);
   }
   const known = new Set(job.actors.map((a) => a.id));
   for (const scene of job.scenes) {
@@ -80,6 +81,21 @@ function readJob(file) {
     if (!Array.isArray(scene.lines) || !scene.lines.every(okLine)) throw new Error("Waktu bicara aktor tidak valid.");
   }
   return job;
+}
+
+const EXPRESSIONS = ["biasa", "senang", "kaget", "serius", "sedih"];
+
+/** A picture actor: known expressions only, "biasa" required, both mouth pictures present as PNG. */
+function checkPictures(a) {
+  const missing = () => new Error(`Gambar aktor ${a.id} tidak ditemukan.`);
+  if (typeof a.images !== "object" || a.images === null || Array.isArray(a.images)) throw missing();
+  if (!a.images.biasa) throw missing();
+  for (const [ekspresi, pose] of Object.entries(a.images)) {
+    if (!EXPRESSIONS.includes(ekspresi)) throw new Error(`Ekspresi aktor ${a.id} tidak dikenal: ${ekspresi}.`);
+    for (const f of [pose?.diam, pose?.bicara]) {
+      if (typeof f !== "string" || !f.toLowerCase().endsWith(".png") || !fs.existsSync(f)) throw missing();
+    }
+  }
 }
 
 /** Writes the entry point, root and one module per scene into jobDir. */
@@ -153,19 +169,35 @@ ${entries.join("\n")}
   );
 }
 
-/** Copies the job's actor drawings and writes the "./aktor" module that scenes import. */
+/**
+ * Copies the job's actor drawings and pictures and writes the "./aktor" module that scenes import.
+ * A drawing is a component; pictures become one with makeGambarFoto.
+ */
 function writeActors(jobDir, actors) {
   fs.mkdirSync(path.join(jobDir, "actors"), { recursive: true });
   const imports = [];
   const entries = [];
   actors.forEach((a, i) => {
-    fs.copyFileSync(a.file, path.join(jobDir, "actors", `${a.id}.tsx`));
-    imports.push(`import k${i} from "./actors/${a.id}";`);
-    entries.push(`  ${JSON.stringify(a.id)}: k${i},`);
+    if (a.images) {
+      const poses = [];
+      Object.entries(a.images).forEach(([ekspresi, pose], j) => {
+        for (const [kind, file] of [["diam", pose.diam], ["bicara", pose.bicara]]) {
+          const name = `${a.id}-${ekspresi}-${kind}.png`;
+          fs.copyFileSync(file, path.join(jobDir, "actors", name));
+          imports.push(`import p${i}_${j}_${kind} from "./actors/${name}";`);
+        }
+        poses.push(`${JSON.stringify(ekspresi)}: { diam: p${i}_${j}_diam, bicara: p${i}_${j}_bicara }`);
+      });
+      entries.push(`  ${JSON.stringify(a.id)}: makeGambarFoto({ ${poses.join(", ")} }),`);
+    } else {
+      fs.copyFileSync(a.file, path.join(jobDir, "actors", `${a.id}.tsx`));
+      imports.push(`import k${i} from "./actors/${a.id}";`);
+      entries.push(`  ${JSON.stringify(a.id)}: k${i},`);
+    }
   });
   fs.writeFileSync(
     path.join(jobDir, "aktor.tsx"),
-    `import { makeAktor } from "../../Aktor";\n${imports.join("\n")}\n` +
+    `import { makeAktor, makeGambarFoto } from "../../Aktor";\n${imports.join("\n")}\n` +
       `export const Aktor = makeAktor({\n${entries.join("\n")}\n});\n`,
   );
 }
@@ -175,6 +207,7 @@ function validateFiles(job) {
   const assetIds = job.assets.map((a) => a.id);
   const actorIds = job.actors.map((a) => a.id);
   for (const actor of job.actors) {
+    if (!actor.file) continue; // pictures, not code
     const problems = validateActor(fs.readFileSync(actor.file, "utf8"));
     if (problems.length > 0) throw new Error(`Gambar aktor ${actor.id}:\n${problems.join("\n")}`);
   }

@@ -2,6 +2,8 @@
 //! and an illustration. Kept in `<workspace>/actors/` next to `workspace.json`:
 //! `actors.json` (the list), `<id>.tsx` (the illustration as a Remotion component),
 //! `<id>.png` (a still of it for the app) and `<id>.art.json` (what the drawing was made from).
+//! With a Gemini key the illustration is a set of anime pictures in `<id>/` instead of the
+//! component (see `anime`).
 
 use crate::model::Actor;
 use crate::store::{self, Store};
@@ -127,7 +129,31 @@ pub fn delete(store: &Store, ws: &str, id: &str) -> Result<(), String> {
 pub struct ArtFiles {
     pub code: PathBuf,
     pub still: PathBuf,
+    /// The anime pictures' folder (`anime::pose_files`).
+    pub images: PathBuf,
     meta: PathBuf,
+}
+
+/// What an actor's illustration is made of, if it has one.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Art {
+    /// A Remotion component Claude drew.
+    Code(PathBuf),
+    /// Anime pictures from Gemini, one closed and one open mouth per expression.
+    Images(PathBuf),
+    None,
+}
+
+/// The illustration the renderer should use: the pictures when they are all there,
+/// else the component.
+pub fn art(files: &ArtFiles) -> Art {
+    if crate::anime::complete(&files.images) {
+        Art::Images(files.images.clone())
+    } else if files.code.is_file() {
+        Art::Code(files.code.clone())
+    } else {
+        Art::None
+    }
 }
 
 pub fn art_files(store: &Store, ws: &str, id: &str) -> Result<ArtFiles, String> {
@@ -138,6 +164,7 @@ pub fn art_files(store: &Store, ws: &str, id: &str) -> Result<ArtFiles, String> 
     Ok(ArtFiles {
         code: d.join(format!("{id}.tsx")),
         still: d.join(format!("{id}.png")),
+        images: d.join(id),
         meta: d.join(format!("{id}.art.json")),
     })
 }
@@ -147,7 +174,8 @@ struct ArtMeta {
     hash: String,
 }
 
-/// What a drawing depends on: the actor's name and looks, and the workspace's style.
+/// What a drawing depends on: the actor's name and looks, and the workspace's style (and,
+/// for anime pictures, the image model: the caller puts it in `style_key`).
 pub fn art_hash(actor: &Actor, style_key: &str) -> String {
     let digest = Sha256::digest(format!("{}\0{}\0{style_key}", actor.name, actor.appearance));
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
@@ -158,13 +186,13 @@ pub fn art_is_current(store: &Store, ws: &str, actor: &Actor, style_key: &str) -
     let Ok(files) = art_files(store, ws, &actor.id) else {
         return false;
     };
-    files.code.is_file()
+    art(&files) != Art::None
         && Store::read_json::<ArtMeta>(&files.meta)
             .map(|m| m.hash == art_hash(actor, style_key))
             .unwrap_or(false)
 }
 
-/// Records that the drawing in `art_files(..).code` was made for `hash`.
+/// Records that the drawing in `art_files(..)` was made for `hash`.
 pub fn mark_art(store: &Store, ws: &str, id: &str, hash: &str) -> Result<(), String> {
     let files = art_files(store, ws, id)?;
     Store::write_json(
@@ -182,6 +210,9 @@ pub fn forget_art(store: &Store, ws: &str, id: &str) -> Result<(), String> {
         if path.exists() {
             fs::remove_file(&path).map_err(|e| format!("Gagal menghapus ilustrasi: {e}"))?;
         }
+    }
+    if files.images.is_dir() {
+        fs::remove_dir_all(&files.images).map_err(|e| format!("Gagal menghapus ilustrasi: {e}"))?;
     }
     Ok(())
 }
@@ -271,6 +302,29 @@ mod tests {
         };
         assert!(upsert(&store, &ws, bad).is_err());
         assert!(art_files(&store, &ws, "../x").is_err());
+    }
+
+    #[test]
+    fn complete_anime_pictures_win_over_code_and_are_thrown_away_with_the_actor() {
+        let (_d, store, ws) = setup();
+        let a = upsert(&store, &ws, actor("Raka")).unwrap();
+        let files = art_files(&store, &ws, &a.id).unwrap();
+        assert_eq!(art(&files), Art::None);
+        fs::write(&files.code, "export default function A() { return null; }").unwrap();
+        assert_eq!(art(&files), Art::Code(files.code.clone()));
+        fs::create_dir_all(&files.images).unwrap();
+        for e in crate::anime::EXPRESSIONS {
+            let (closed, open) = crate::anime::pose_files(&files.images, e);
+            fs::write(closed, b"png").unwrap();
+            if e != "sedih" {
+                fs::write(open, b"png").unwrap();
+            }
+        }
+        assert_eq!(art(&files), Art::Code(files.code.clone()), "half a set is not used");
+        fs::write(crate::anime::pose_files(&files.images, "sedih").1, b"png").unwrap();
+        assert_eq!(art(&files), Art::Images(files.images.clone()));
+        forget_art(&store, &ws, &a.id).unwrap();
+        assert!(!files.images.exists() && !files.code.exists());
     }
 
     #[test]

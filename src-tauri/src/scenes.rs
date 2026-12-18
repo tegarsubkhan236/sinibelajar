@@ -86,6 +86,26 @@ impl CastInfo {
     }
 }
 
+/// A picture actor for the render job, with all its image bytes for the cache key.
+/// `None` when a picture can't be read.
+fn picture_actor(id: &str, dir: &std::path::Path) -> Option<(JobActor, Vec<u8>)> {
+    let mut images = std::collections::BTreeMap::new();
+    let mut bytes = Vec::new();
+    for e in crate::anime::EXPRESSIONS {
+        let (closed, open) = crate::anime::pose_files(dir, e);
+        bytes.extend(fs::read(&closed).ok()?);
+        bytes.extend(fs::read(&open).ok()?);
+        images.insert(
+            e.to_string(),
+            render::JobPose {
+                diam: closed.to_string_lossy().to_string(),
+                bicara: open.to_string_lossy().to_string(),
+            },
+        );
+    }
+    Some((JobActor { id: id.to_string(), file: None, images: Some(images) }, bytes))
+}
+
 /// Reads the project's actors. A plain narration gives an empty [`CastInfo`].
 pub fn cast_info(store: &Store, ws: &str, id: &str, scenes: &[Scene]) -> Result<CastInfo, String> {
     if scenes.iter().all(|s| s.lines.is_empty()) {
@@ -102,14 +122,22 @@ pub fn cast_info(store: &Store, ws: &str, id: &str, scenes: &[Scene]) -> Result<
         if info.actors.iter().any(|a| a.id == c.actor.id) {
             continue;
         }
-        match fs::read(&files.code) {
-            Ok(code) => {
-                let digest: String = Sha256::digest(&code).iter().take(6).map(|b| format!("{b:02x}")).collect();
+        let drawing = match crate::actors::art(&files) {
+            crate::actors::Art::Images(dir) => picture_actor(&c.actor.id, &dir),
+            crate::actors::Art::Code(path) => fs::read(&path).ok().map(|code| {
+                let file = path.to_string_lossy().to_string();
+                (JobActor { id: c.actor.id.clone(), file: Some(file), images: None }, code)
+            }),
+            crate::actors::Art::None => None,
+        };
+        match drawing {
+            Some((actor, bytes)) => {
+                let digest: String = Sha256::digest(&bytes).iter().take(6).map(|b| format!("{b:02x}")).collect();
                 key.push(format!("{}={}:{digest}", c.speaker, c.actor.id));
-                info.actors.push(JobActor { id: c.actor.id.clone(), file: files.code.to_string_lossy().to_string() });
+                info.actors.push(actor);
                 drawn.push(format!("- id \"{}\": {} ({})", c.actor.id, c.speaker, c.actor.appearance.replace('\n', " ")));
             }
-            Err(_) => {
+            None => {
                 key.push(format!("{}={}:{}", c.speaker, c.actor.id, c.actor.appearance));
                 undrawn.push(format!("- {}: {}", c.speaker, c.actor.appearance.replace('\n', " ")));
             }
@@ -788,6 +816,28 @@ mod tests {
     use std::cell::RefCell;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn a_picture_actor_carries_every_expression_and_changes_key_with_the_pictures() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(picture_actor("raka", d.path()).is_none(), "no pictures, no actor");
+        for e in crate::anime::EXPRESSIONS {
+            let (closed, open) = crate::anime::pose_files(d.path(), e);
+            fs::write(&closed, format!("{e}-tutup")).unwrap();
+            fs::write(&open, format!("{e}-buka")).unwrap();
+        }
+        let (actor, bytes) = picture_actor("raka", d.path()).unwrap();
+        assert_eq!(actor.file, None);
+        let images = actor.images.unwrap();
+        assert_eq!(images.len(), crate::anime::EXPRESSIONS.len());
+        assert!(images["kaget"].bicara.ends_with("kaget-bicara.png"));
+        let json = serde_json::to_value(JobActor { id: "x".into(), file: None, images: Some(images) }).unwrap();
+        assert!(json.get("file").is_none(), "a picture actor sends no file");
+
+        fs::write(crate::anime::pose_files(d.path(), "sedih").1, "baru").unwrap();
+        let (_, changed) = picture_actor("raka", d.path()).unwrap();
+        assert_ne!(bytes, changed, "a new picture changes the render key");
+    }
 
     fn workspace() -> Workspace {
         Workspace {

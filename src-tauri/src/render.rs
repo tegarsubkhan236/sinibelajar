@@ -3,6 +3,7 @@
 use crate::process;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -34,11 +35,24 @@ pub struct JobLine {
     pub to: u32,
 }
 
-/// An actor's illustration (a Remotion component) that scenes place with `<Aktor id="..."/>`.
+/// An actor's illustration (a Remotion component or anime pictures) that scenes place with
+/// `<Aktor id="..."/>`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct JobActor {
     pub id: String,
-    pub file: String,
+    /// A Remotion component Claude drew.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Anime pictures per expression, used instead of `file`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub images: Option<BTreeMap<String, JobPose>>,
+}
+
+/// One expression of a picture actor: the mouth closed and the mouth open.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JobPose {
+    pub diam: String,
+    pub bicara: String,
 }
 
 /// A Lottie file from the library that a render job carries.

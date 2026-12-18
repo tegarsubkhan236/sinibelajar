@@ -70,6 +70,9 @@ pub struct SettingsView {
     pub lemo_budget_usd: f64,
     pub lemo_consent: bool,
     pub has_fish_key: bool,
+    pub gemini_image_model: String,
+    /// A Gemini key is saved: actors become anime pictures instead of Claude drawings.
+    pub has_gemini_key: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -474,14 +477,20 @@ pub fn run_step(
                 model,
                 &learned_section(&state, &settings, false),
             ),
-            Step::Cast => crate::cast::run(
-                &state.store,
-                &workspace,
-                &project,
-                &ctx,
-                &state.renderer_dir,
-                model,
-            ),
+            Step::Cast => {
+                let gemini_key = secrets::get_gemini_key().ok().flatten();
+                crate::cast::run(
+                    &state.store,
+                    &workspace,
+                    &project,
+                    &ctx,
+                    &state.renderer_dir,
+                    model,
+                    gemini_key
+                        .as_deref()
+                        .map(|k| (k, settings.gemini_image_model.as_str())),
+                )
+            }
             Step::Audio => tts::run(
                 &state.store,
                 &workspace,
@@ -543,10 +552,15 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsView {
         has_fish_key: secrets::get_fish_key()
             .map(|k| k.is_some())
             .unwrap_or(false),
+        gemini_image_model: s.gemini_image_model,
+        has_gemini_key: secrets::get_gemini_key()
+            .map(|k| k.is_some())
+            .unwrap_or(false),
     }
 }
 
-/// A blank or missing `fish_key` leaves the stored key unchanged.
+/// A blank or missing `fish_key` or `gemini_key` leaves that stored key unchanged;
+/// `forget_gemini_key` removes the Gemini key.
 #[allow(clippy::too_many_arguments)] // one named invoke argument per setting
 #[tauri::command]
 pub fn save_settings(
@@ -558,7 +572,11 @@ pub fn save_settings(
     lemo_budget_usd: f64,
     lemo_consent: bool,
     fish_key: Option<String>,
+    gemini_image_model: Option<String>,
+    gemini_key: Option<String>,
+    forget_gemini_key: Option<bool>,
 ) -> Result<(), String> {
+    let old = settings::load(&state.settings_path);
     let new = Settings {
         tts_model,
         claude_model,
@@ -566,13 +584,19 @@ pub fn save_settings(
         claude_reads_skills,
         lemo_budget_usd,
         lemo_consent,
+        gemini_image_model: gemini_image_model.unwrap_or(old.gemini_image_model),
     }
     .normalized();
     settings::save(&state.settings_path, &new)?;
-    match fish_key {
-        Some(key) if !key.trim().is_empty() => secrets::set_fish_key(&key),
-        _ => Ok(()),
+    if let Some(key) = fish_key.filter(|k| !k.trim().is_empty()) {
+        secrets::set_fish_key(&key)?;
     }
+    if forget_gemini_key == Some(true) {
+        secrets::clear_gemini_key()?;
+    } else if let Some(key) = gemini_key.filter(|k| !k.trim().is_empty()) {
+        secrets::set_gemini_key(&key)?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]

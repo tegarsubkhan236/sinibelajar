@@ -19,6 +19,7 @@ import { Stepper } from "../components/Stepper";
 import { useConfirm } from "../components/ConfirmDialog";
 import { ThumbnailPanel } from "../components/ThumbnailPanel";
 import { UploadPanel } from "../components/UploadPanel";
+import { KidsSwitch } from "../components/KidsSwitch";
 import { formatDuration, initialStep, pipelineCells, previewFile } from "../lib/pipeline";
 
 const COPY: Record<Step, { title: string; hint: string; run: string; rerun: string }> = {
@@ -211,6 +212,11 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
     }
   }
 
+  async function setAudience(forKids: boolean) {
+    const v = await api.setProjectAudience(ws, id, forKids);
+    setView(v);
+  }
+
   if (!view) {
     return error ? (
       <p className="step-error" role="alert">
@@ -270,6 +276,8 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
           gagal. Unggah tetap Anda tekan sendiri.
         </p>
       )}
+
+      {current !== "upload" && <KidsSwitch project={project} busy={busy} onChange={setAudience} />}
 
       <Stepper
         cells={pipelineCells(project, runningStep)}
@@ -356,6 +364,9 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
               )}
               {step === "upload" && unlocked && (
                 <UploadPanel
+                  project={project}
+                  busy={busy}
+                  onAudience={setAudience}
                   options={view.upload_options}
                   uploaded={view.youtube_video}
                   updates={view.upload_updates}

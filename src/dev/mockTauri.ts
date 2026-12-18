@@ -38,7 +38,12 @@ function proj(id: string, name: string, statuses: StepStatus[], errors: Partial<
   ORDER.forEach((s, i) => {
     steps[s] = { status: statuses[i] ?? "empty", error: errors[s] ?? null };
   });
-  return { id, name, prompt: "Jelaskan " + name.toLowerCase(), steps, fallback_scenes: [] };
+  return { id, name, prompt: "Jelaskan " + name.toLowerCase(), steps,
+    fallback_scenes: [],
+    for_kids: false,
+    narration_for_kids: null,
+    caption_for_kids: null,
+  };
 }
 
 const D: StepStatus = "done";
@@ -74,6 +79,7 @@ const CHANNEL: ChannelReport = {
       publish_at: null,
       stats: { views: 12480, likes: 640, comments: 31, privacy: "public" },
       missing: false,
+      made_for_kids: false,
     },
     {
       workspace: "ws3",
@@ -87,6 +93,7 @@ const CHANNEL: ChannelReport = {
       publish_at: null,
       stats: { views: 3120, likes: 190, comments: 8, privacy: "unlisted" },
       missing: false,
+      made_for_kids: true,
     },
   ],
 };
@@ -243,7 +250,13 @@ export function installMock(scenario: Scenario): void {
         if (scenario === "offline") throw "Tidak bisa terhubung ke YouTube. Periksa internet Anda.";
         return scenario === "empty" ? { fetched_at: null, rows: [] } : CHANNEL;
       case "get_learning":
-        return { enabled: true, measured: 2, needed: 3, examples: [] };
+        return { enabled: true, measured: 2, needed: 3, examples: [], kids_measured: 1, kids_examples: [] };
+      case "set_project_audience": {
+        const found = (PROJECTS[args.workspace as string] ?? []).find((p) => p.id === args.project);
+        if (!found) throw "Project tidak ditemukan";
+        found.for_kids = args.forKids as boolean;
+        return view(found);
+      }
       case "check_tools":
         return tools;
       case "get_youtube_status":

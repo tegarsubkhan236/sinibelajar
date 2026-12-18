@@ -1543,3 +1543,8 @@ label.btn.disabled {
 .btn-danger-quiet {
   color: var(--danger);
 }
+
+/* "Untuk anak (YouTube Kids)" on the project page and in the Upload panel. */
+.kids {
+  margin: 0 0 12px;
+}

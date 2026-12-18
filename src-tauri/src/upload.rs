@@ -85,6 +85,9 @@ pub struct Uploaded {
     /// Why the video has no custom thumbnail on YouTube, when it could not be set.
     #[serde(default)]
     pub thumbnail_note: Option<String>,
+    /// Uploaded as made for kids. Records from before this are regular videos.
+    #[serde(default)]
+    pub made_for_kids: bool,
 }
 
 // ---- times ----
@@ -143,7 +146,9 @@ pub fn validate_options(opts: &UploadOptions, now: u64) -> Result<(), String> {
 // ---- what is sent ----
 
 /// The `snippet` and `status` parts. A scheduled video must be private until it goes live.
-pub fn build_metadata(option: &CaptionOption, opts: &UploadOptions) -> Value {
+/// `for_kids` is YouTube's "made for kids" (`selfDeclaredMadeForKids`); YouTube then turns
+/// off comments, notifications, cards and end screens itself.
+pub fn build_metadata(option: &CaptionOption, opts: &UploadOptions, for_kids: bool) -> Value {
     let description = if option.hashtags.is_empty() {
         option.description.clone()
     } else {
@@ -166,7 +171,7 @@ pub fn build_metadata(option: &CaptionOption, opts: &UploadOptions) -> Value {
     };
     let mut status = json!({
         "privacyStatus": privacy.api_name(),
-        "selfDeclaredMadeForKids": false,
+        "selfDeclaredMadeForKids": for_kids,
         "containsSyntheticMedia": opts.synthetic,
     });
     if let Some(at) = &opts.publish_at {
@@ -598,6 +603,10 @@ pub fn run_with(
         .get(captions.chosen)
         .ok_or("Caption yang dipilih tidak ditemukan.")?;
     check_text(option)?;
+    let for_kids = store.load_project(ws, id)?.for_kids;
+    if for_kids {
+        crate::kids::check_upload(&option.title, &option.description)?;
+    }
     let opts = load_options(&dir);
     validate_options(&opts, now)?;
 
@@ -612,7 +621,7 @@ pub fn run_with(
             ep,
             token,
             &previous.video_id,
-            &build_metadata(option, &opts),
+            &build_metadata(option, &opts, for_kids),
         )? {
             (ctx.progress)(0.7, "Memasang thumbnail…");
             let thumbnail_note = send_thumbnail(ep, token, &dir, &previous.video_id).err();
@@ -623,6 +632,7 @@ pub fn run_with(
                     privacy,
                     publish_at: opts.publish_at.clone(),
                     thumbnail_note,
+                    made_for_kids: for_kids,
                     ..previous
                 },
             )?;
@@ -636,7 +646,7 @@ pub fn run_with(
         .map_err(|e| format!("Gagal membaca video akhir: {e}"))?
         .len();
     (ctx.progress)(0.02, "Menyiapkan unggahan…");
-    let session = start_session(ep, token, &build_metadata(option, &opts), size)?;
+    let session = start_session(ep, token, &build_metadata(option, &opts, for_kids), size)?;
 
     let progress = &ctx.progress;
     let reply = upload_file(
@@ -685,6 +695,7 @@ pub fn run_with(
         privacy,
         publish_at: opts.publish_at.clone(),
         uploaded_at: now,
+        made_for_kids: for_kids,
     };
     Store::write_json(&dir.join(RESULT_FILE), &uploaded)?;
     (ctx.progress)(1.0, "Video terunggah");
@@ -839,6 +850,7 @@ mod tests {
                 publish_at: None,
                 synthetic: true,
             },
+            false,
         );
         assert_eq!(meta["snippet"]["title"], "Kenapa daun hijau?");
         assert_eq!(
@@ -860,7 +872,7 @@ mod tests {
             publish_at: Some("2026-12-20T11:00:00Z".to_string()),
             synthetic: false,
         };
-        let meta = build_metadata(&option(), &opts);
+        let meta = build_metadata(&option(), &opts, false);
         assert_eq!(meta["status"]["privacyStatus"], "private");
         assert_eq!(meta["status"]["publishAt"], "2026-12-20T11:00:00Z");
         assert_eq!(meta["status"]["containsSyntheticMedia"], false);
@@ -870,7 +882,7 @@ mod tests {
     fn tags_stay_under_the_character_limit() {
         let mut o = option();
         o.hashtags = (0..5).map(|i| format!("#{}{i}", "a".repeat(120))).collect();
-        let total: usize = build_metadata(&o, &UploadOptions::default())["snippet"]["tags"]
+        let total: usize = build_metadata(&o, &UploadOptions::default(), false)["snippet"]["tags"]
             .as_array()
             .unwrap()
             .iter()
@@ -1188,6 +1200,67 @@ mod tests {
         );
     }
 
+    fn make_for_kids(store: &Store, ws: &str, id: &str) {
+        let mut p = store.load_project(ws, id).unwrap();
+        p.for_kids = true;
+        store.save_project(ws, &p).unwrap();
+    }
+
+    #[test]
+    fn a_kids_project_goes_up_as_made_for_kids_and_is_recorded_so() {
+        let (_dir, store, ws, id) = project();
+        make_for_kids(&store, &ws, &id);
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        big_file(&pdir, 1000);
+        Store::write_json(
+            &pdir.join(caption::FILE),
+            &CaptionFile {
+                options: vec![option()],
+                chosen: 0,
+            },
+        )
+        .unwrap();
+        let st = state(vec![]);
+        go(&store, &ws, &id, &pretend_youtube(st.clone())).unwrap();
+        let meta = st.metadata.lock().unwrap().clone().unwrap();
+        assert_eq!(meta["status"]["selfDeclaredMadeForKids"], true);
+        assert!(load_result(&pdir).unwrap().made_for_kids);
+    }
+
+    #[test]
+    fn a_kids_video_with_a_link_in_its_description_is_not_sent() {
+        let (_dir, store, ws, id) = project();
+        make_for_kids(&store, &ws, &id);
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        big_file(&pdir, 1000);
+        let mut o = option();
+        o.description = "Mainkan juga di www.contoh-game.com".to_string();
+        Store::write_json(
+            &pdir.join(caption::FILE),
+            &CaptionFile {
+                options: vec![o],
+                chosen: 0,
+            },
+        )
+        .unwrap();
+        let st = state(vec![]);
+        let err = go(&store, &ws, &id, &pretend_youtube(st.clone())).unwrap_err();
+        assert!(err.contains("tautan"), "{err}");
+        assert!(st.metadata.lock().unwrap().is_none(), "nothing sent");
+    }
+
+    #[test]
+    fn updating_a_video_also_sends_its_kids_choice() {
+        let (_dir, store, ws, id) = project();
+        let pdir = already_online(&store, &ws, &id, u64::MAX / 2);
+        make_for_kids(&store, &ws, &id);
+        let seen: Seen = Arc::default();
+        go(&store, &ws, &id, &pretend_update(seen.clone(), 200)).unwrap();
+        let (_, updates) = seen.lock().unwrap().clone();
+        assert_eq!(updates[0]["status"]["selfDeclaredMadeForKids"], true);
+        assert!(load_result(&pdir).unwrap().made_for_kids);
+    }
+
     #[test]
     fn run_explains_what_is_missing_and_sends_nothing() {
         let (_dir, store, ws, id) = project();
@@ -1384,6 +1457,7 @@ mod tests {
                 publish_at: None,
                 uploaded_at,
                 thumbnail_note: None,
+                made_for_kids: false,
             },
         )
         .unwrap();

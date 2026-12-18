@@ -14,7 +14,6 @@ export interface Workspace {
   language: string;
   aspect: Aspect;
   voice_id: string;
-  animation_style: string;
   /** The narration is a conversation between actors instead of one narrator. */
   dialogue: boolean;
 }
@@ -185,12 +184,6 @@ export interface Uploaded {
   thumbnail_note: string | null;
 }
 
-export interface StyleInfo {
-  id: string;
-  name: string;
-  summary: string;
-}
-
 export interface Settings {
   tts_model: string;
   claude_model: string;
@@ -315,7 +308,6 @@ export const api = {
     prompt: string | null,
   ) => invoke<void>("run_step", { workspace, project, step, prompt }),
   cancelJob: () => invoke<void>("cancel_job"),
-  listStyles: () => invoke<StyleInfo[]>("list_styles"),
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (
     tts_model: string,

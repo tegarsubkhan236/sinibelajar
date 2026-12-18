@@ -6,6 +6,11 @@ import ts from "typescript";
 
 const ALLOWED_MODULES = new Set(["react", "remotion"]);
 
+// The app's own 3D kit (renderer/Dunia3D.tsx); scenes are built from it.
+const DUNIA3D_MODULE = "./dunia3d";
+// three.js for shapes, vectors and colours; names that load files or make renderers are refused.
+const THREE_MODULE = "three";
+const BLOCKED_THREE = /Loader$|^Cache$|^ImageUtils$|Renderer$|RenderTarget$|^FileLoader$/;
 // The app's own module for actor drawings; allowed only when the scene has actors.
 const AKTOR_MODULE = "./aktor";
 const AKTOR_PROPS = new Set(["id", "ekspresi", "arah", "style"]);
@@ -168,7 +173,8 @@ function importsOnly(node, name) {
  * Returns a list of problems in Indonesian; an empty list means the scene may be bundled.
  * `actorIds` are the actors it may place with `<Aktor id="..."/>` from "./aktor".
  */
-export function validateScene(source, { actorIds = [] } = {}) {
+export function validateScene(source, { actorIds = [], wajib3D = false, izin3D = true } = {}) {
+  let pakai3D = false;
   const actors = new Set(actorIds);
   const transpiled = ts.transpileModule(source, {
     fileName: "Scene.tsx",
@@ -204,6 +210,18 @@ export function validateScene(source, { actorIds = [] } = {}) {
     switch (node.kind) {
       case ts.SyntaxKind.ImportDeclaration: {
         const module = node.moduleSpecifier.text;
+        if (izin3D && (module === DUNIA3D_MODULE || module === THREE_MODULE)) {
+          const bindings = node.importClause?.namedBindings;
+          if (!node.importClause || node.importClause.name || !bindings || !ts.isNamedImports(bindings)) {
+            report(node, `Dari "${module}" hanya boleh impor bernama, misalnya import { ... } from "${module}";`);
+          } else if (module === THREE_MODULE) {
+            for (const el of bindings.elements) {
+              const name = (el.propertyName ?? el.name).text;
+              if (BLOCKED_THREE.test(name)) report(el, `"${name}" dari three tidak boleh dipakai.`);
+            }
+          }
+          return;
+        }
         if (module === AKTOR_MODULE) {
           if (actors.size === 0) {
             report(node, `Impor dari "${AKTOR_MODULE}" tidak boleh karena adegan ini tidak punya aktor.`);
@@ -213,7 +231,7 @@ export function validateScene(source, { actorIds = [] } = {}) {
           return;
         }
         if (!ALLOWED_MODULES.has(module)) {
-          const allowed = actors.size > 0 ? `react, remotion, dan ${AKTOR_MODULE}` : "react dan remotion";
+          const allowed = ["react", "remotion", ...(izin3D ? [THREE_MODULE, DUNIA3D_MODULE] : []), ...(actors.size > 0 ? [AKTOR_MODULE] : [])].join(", ");
           report(node, `Impor dari "${module}" tidak boleh. Hanya ${allowed}.`);
         } else if (module === "remotion" && node.importClause?.namedBindings) {
           const bindings = node.importClause.namedBindings;
@@ -261,6 +279,7 @@ export function validateScene(source, { actorIds = [] } = {}) {
       case ts.SyntaxKind.JsxSelfClosingElement: {
         const tag = node.tagName.getText(sf);
         if (BLOCKED_TAGS.has(tag)) report(node, `Elemen <${tag}> tidak boleh dipakai.`);
+        if (tag === "Adegan3D") pakai3D = true;
         if (tag === "Aktor" && actors.size > 0) {
           for (const [n, text] of checkAktorElement(node, actors)) report(n, text);
         }
@@ -283,6 +302,9 @@ export function validateScene(source, { actorIds = [] } = {}) {
   if (!hasDefaultExport(sf)) {
     problems.push("Tidak ada default export. Adegan harus berupa `export default function Scene()`.");
   }
+  if (wajib3D && !pakai3D) {
+    problems.push(`Adegan harus dibangun dengan <Adegan3D> dari "${DUNIA3D_MODULE}".`);
+  }
   return problems;
 }
 
@@ -291,7 +313,7 @@ export function validateScene(source, { actorIds = [] } = {}) {
  * without the app's own modules.
  */
 export function validateActor(source) {
-  return validateScene(source).map((p) =>
+  return validateScene(source, { izin3D: false }).map((p) =>
     p.startsWith("Tidak ada default export")
       ? "Tidak ada default export. Gambar tokoh harus berupa `export default function Aktor(props)`."
       : p,

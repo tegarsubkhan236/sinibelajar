@@ -58,7 +58,6 @@ pub fn run() {
             commands::run_step,
             commands::cancel_job,
             commands::get_settings,
-            commands::list_styles,
             commands::save_settings,
             commands::check_tools,
             commands::list_voices,

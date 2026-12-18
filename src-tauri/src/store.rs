@@ -221,7 +221,6 @@ mod tests {
             language: "Indonesia".to_string(),
             aspect: Aspect::Landscape,
             voice_id: "voice-1".to_string(),
-            animation_style: "custom".to_string(),
             dialogue: false,
         }
     }

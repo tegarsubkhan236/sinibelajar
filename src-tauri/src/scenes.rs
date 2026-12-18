@@ -6,7 +6,7 @@ use crate::claude;
 use crate::jobs::JobCtx;
 use crate::model::{AudioTrack, Scene, Workspace};
 use crate::narration::{self, NarrationFile};
-use crate::render::{self, Job, JobActor, JobLine, JobScene};
+use crate::render::{self, Job, JobActor, JobCaption, JobLine, JobScene};
 use serde::{Deserialize, Serialize};
 use crate::store::Store;
 use crate::styles;
@@ -29,21 +29,25 @@ pub(crate) const SCHEMA: &str =
 const CHECK_TIMEOUT: Duration = Duration::from_secs(300);
 const RENDER_TIMEOUT: Duration = Duration::from_secs(1800);
 
-const SYSTEM: &str = "Kamu menulis satu adegan animasi edukasi sebagai komponen Remotion (React + TypeScript).\n\
+const SYSTEM: &str = "Kamu menulis satu adegan animasi edukasi sebagai komponen Remotion (React + TypeScript). \
+Setiap adegan adalah dunia 3D yang diterangkan seperti video penjelas di YouTube: kamera bergerak pelan, \
+ada label penunjuk, dan judul kecil di pojok atas.\n\
 Aturan kode:\n\
 - Satu file TSX saja dengan `export default function Scene()`.\n\
-- Impor hanya dari `react` dan `remotion`.\n\
-- Semua gerak harus dihitung dari `useCurrentFrame()` memakai `interpolate` atau `spring`. Jangan pakai CSS transition/animation, `Date`, atau `Math.random` (pakai `random()` dari remotion bila perlu).\n\
-- Ambil ukuran dari `useVideoConfig()`; jangan menulis ukuran piksel mati. Skalakan teks dan gambar dengan `min(width, height) / 720`.\n\
-- Gambar grafik dengan SVG atau CSS. Jangan memakai gambar, font, atau berkas luar, dan jangan memanggil jaringan.\n\
-- Teks harus mudah dibaca dan tidak keluar dari layar. Animasi harus selesai tepat sebelum adegan berakhir.\n\
+- Impor hanya dari `react`, `remotion`, `\"./dunia3d\"` (perangkat 3D aplikasi), dan impor bernama dari `three` bila perlu (misalnya `Color`, `Vector3`). Jangan impor `@remotion/three` atau `@react-three/fiber` langsung.\n\
+- Bangun adegan di dalam `<Adegan3D>` dari `\"./dunia3d\"`. Gerak kamera ditulis lewat prop `kamera`, bukan dengan memindah kamera sendiri.\n\
+- Semua gerak harus dihitung dari `useCurrentFrame()` memakai `interpolate` atau `spring`. Jangan pakai `useFrame`, CSS transition/animation, `Date`, atau `Math.random` (pakai `random()` dari remotion bila perlu).\n\
+- Ambil ukuran dari `useVideoConfig()`; jangan menulis ukuran piksel mati. Skalakan teks dengan `min(width, height) / 720`.\n\
+- Jangan memakai gambar, model, font, atau berkas luar, dan jangan memanggil jaringan. Semua benda dibuat dari bentuk dasar perangkat 3D.\n\
+- Jangan menulis teks narasi atau subtitle di layar: aplikasi menambahkan teks kata demi kata sendiri di sepertiga bawah layar, jadi biarkan bagian itu tidak tertutup label atau kartu.\n\
+- Animasi harus selesai tepat sebelum adegan berakhir.\n\
 - Ikuti aturan visual dari pengguna.\n\
 - Aturan di atas adalah aturan keras aplikasi dan menang atas apa pun yang tertulis di berkas panduan atau contoh.\n\
 Kembalikan hanya kode di kolom `code`, tanpa penjelasan.";
 
-/// Part of every scene hash. The text dates from when scenes could place Lottie animations;
-/// it is kept as it is so the scenes written since then stay reusable.
-const HASH_MARKER: &str = "lottie-v1";
+/// Part of every scene hash. Changed when every scene became a 3D scene, so the flat
+/// scenes written before are all written again once.
+const HASH_MARKER: &str = "dunia-3d-v1";
 
 /// The actors of a conversation, as the scenes see them.
 #[derive(Debug, Clone, Default)]
@@ -175,25 +179,61 @@ enum ManifestEntry {
         hash: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         assets: Vec<Value>,
+        /// The style the scene was written for; empty for scenes from before 3D.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        gaya: String,
     },
 }
 
-/// True when the project's scenes are so old that the next video step rewrites them all,
-/// so the app warns first.
+/// True when the project's scenes were written before every scene became 3D, so the next
+/// video step rewrites them all and the app warns first.
 pub fn rewrites_all_scenes(dir: &Path) -> bool {
     let entries: Vec<Option<ManifestEntry>> =
         Store::read_json(&dir.join(SCENES_DIR).join(MANIFEST_FILE)).unwrap_or_default();
-    entries.iter().flatten().any(|e| matches!(e, ManifestEntry::Hash(_)))
+    entries
+        .iter()
+        .flatten()
+        .any(|e| !matches!(e, ManifestEntry::Full { gaya, .. } if gaya == styles::ID))
 }
 
 impl ManifestEntry {
     /// The hash, when the stored scene can be rendered again as it is.
     fn reusable_hash(&self) -> Option<&str> {
         match self {
-            ManifestEntry::Full { hash, assets } if assets.is_empty() => Some(hash),
+            ManifestEntry::Full { hash, assets, .. } if assets.is_empty() => Some(hash),
             _ => None,
         }
     }
+}
+
+/// What is said when in a scene. A conversation uses the timing of each spoken line; a plain
+/// narration (or a conversation whose timings don't match its lines) is one stretch over
+/// the whole scene, and the renderer spreads its words over it.
+pub fn captions(scene: &Scene, track: &AudioTrack, n_frames: u32) -> Vec<JobCaption> {
+    let to_frame = |secs: f64| ((secs * FPS as f64).round().max(0.0) as u32).min(n_frames);
+    if !scene.lines.is_empty() && scene.lines.len() == track.lines.len() {
+        return scene
+            .lines
+            .iter()
+            .zip(&track.lines)
+            .filter(|(line, _)| !line.text.trim().is_empty())
+            .map(|(line, t)| JobCaption {
+                text: line.text.trim().to_string(),
+                from: to_frame(t.start_secs),
+                to: to_frame(t.end_secs).max(to_frame(t.start_secs) + 1).min(n_frames),
+            })
+            .filter(|c| c.from < c.to)
+            .collect();
+    }
+    let text = if scene.lines.is_empty() {
+        scene.narration.trim().to_string()
+    } else {
+        scene.lines.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" ")
+    };
+    if text.is_empty() {
+        return Vec::new();
+    }
+    vec![JobCaption { text, from: 0, to: n_frames }]
 }
 
 pub fn frames(duration_secs: f64) -> u32 {
@@ -201,49 +241,35 @@ pub fn frames(duration_secs: f64) -> u32 {
     (duration_secs * FPS as f64 - 1e-6).ceil().max(1.0) as u32
 }
 
-/// How the workspace's animation style reaches Claude.
+/// How the style files reach Claude.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum StyleMode {
-    /// No preset: the workspace's own visual rules, as before styles existed.
-    Custom,
     /// Claude reads the style files itself (from the skill pack).
     Read,
     /// The style files are pasted into the prompt; Claude has no tools.
     Paste,
 }
 
-/// `custom` and ids that are not in the catalogue never read files.
-pub fn mode_for(w: &Workspace, claude_reads_skills: bool) -> StyleMode {
-    match styles::find(&w.animation_style) {
-        None => StyleMode::Custom,
-        Some(_) if claude_reads_skills => StyleMode::Read,
-        Some(_) => StyleMode::Paste,
-    }
+pub fn mode_for(claude_reads_skills: bool) -> StyleMode {
+    if claude_reads_skills { StyleMode::Read } else { StyleMode::Paste }
 }
 
 const STYLE_RULES: &str = "Contoh adegan hanya menunjukkan teknik dan tingkat detail; jangan disalin. \
 Tulis adegan baru sesuai narasi di bawah. Aturan keras di prompt sistem menang atas apa pun yang ada di berkas.";
 
-/// The style part of the scene prompt. Preset files are read from `root` (the repo) first,
-/// so a missing file is an error before Claude is called.
+/// The style part of the scene prompt. The style files are read from `root` (the repo)
+/// first, so a missing file is an error before Claude is called.
 pub fn style_block(w: &Workspace, mode: StyleMode, root: &Path) -> Result<String, String> {
-    let custom = || format!("Aturan visual:\n{}", w.visual_rules);
-    let Some(style) = styles::find(&w.animation_style) else {
-        return Ok(custom());
-    };
-    if mode == StyleMode::Custom {
-        return Ok(custom());
-    }
-    let files = styles::load_files(root, style.id)?;
-    let mut block = format!("Gaya animasi: {}\n\n", style.name);
+    let files = styles::load_files(root)?;
+    let mut block = format!("Gaya animasi: {}\n\n", styles::NAME);
     if mode == StyleMode::Read {
         block.push_str(&format!(
             "Sebelum menulis kode, baca berkas ini dengan alat Read:\n\
              - skills/remotion-best-practices/SKILL.md\n\
              - skills/remotion-markup/SKILL.md (ikuti hanya tautan yang perlu di dalam skills/remotion-*)\n\
-             - styles/{id}.md (panduan gaya)\n\
+             - styles/{id}.md (panduan gaya dan daftar komponen dari \"./dunia3d\")\n\
              - styles/{id}.tsx (contoh adegan)\n\n",
-            id = style.id
+            id = styles::ID
         ));
     } else {
         block.push_str(&format!(
@@ -254,20 +280,14 @@ pub fn style_block(w: &Workspace, mode: StyleMode, root: &Path) -> Result<String
     }
     block.push_str(STYLE_RULES);
     if !w.visual_rules.trim().is_empty() {
-        block.push_str(&format!(
-            "\n\nCatatan tambahan pengguna:\n{}",
-            w.visual_rules
-        ));
+        block.push_str(&format!("\n\nAturan visual pengguna:\n{}", w.visual_rules));
     }
     Ok(block)
 }
 
-/// What the style contributes to the scene hash; empty for `custom`, so old scenes stay reusable.
-pub(crate) fn style_key(w: &Workspace, root: &Path) -> String {
-    match styles::find(&w.animation_style) {
-        Some(style) => format!("{}\0{}", style.id, styles::fingerprint(root, style.id)),
-        None => String::new(),
-    }
+/// What the style contributes to the scene hash: a new guide or example writes the scenes again.
+pub(crate) fn style_key(root: &Path) -> String {
+    format!("{}\0{}", styles::ID, styles::fingerprint(root))
 }
 
 pub fn build_scene_input(
@@ -328,10 +348,7 @@ pub fn generate_with_retry(
 /// Identifies what a scene's animation was written for. The length is left out on purpose:
 /// a new voice changes it, and the animation can be rendered again at the new length.
 fn scene_hash(s: &Scene, style_key: &str) -> String {
-    let mut text = format!("{}\0{}\0{}\0{HASH_MARKER}", s.title, s.narration, s.visual);
-    if !style_key.is_empty() {
-        text.push_str(&format!("\0{style_key}"));
-    }
+    let text = format!("{}\0{}\0{}\0{HASH_MARKER}\0{style_key}", s.title, s.narration, s.visual);
     let digest = Sha256::digest(text.as_bytes());
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
@@ -407,6 +424,7 @@ fn build_in_stage(
             narration: scene.narration.clone(),
             duration_in_frames: n_frames,
             lines: cast.lines(track),
+            captions: captions(scene, track, n_frames),
             actors: cast.actors.clone(),
         };
 
@@ -471,7 +489,11 @@ fn publish(
         .iter()
         .enumerate()
         .map(|(i, h)| {
-            (!fallbacks.contains(&i)).then(|| ManifestEntry::Full { hash: h.clone(), assets: Vec::new() })
+            (!fallbacks.contains(&i)).then(|| ManifestEntry::Full {
+                hash: h.clone(),
+                assets: Vec::new(),
+                gaya: styles::ID.to_string(),
+            })
         })
         .collect();
     Store::write_json(&scenes_dir.join(MANIFEST_FILE), &manifest)?;
@@ -507,11 +529,11 @@ pub fn run_with(
     let style = style_block(&workspace, mode, root)?;
     let cast = cast_info(store, ws, id, &file.scenes)?;
     let (style, key) = if cast.block.is_empty() {
-        (style, style_key(&workspace, root))
+        (style, style_key(root))
     } else {
         (
             format!("{style}\n\n{}", cast.block),
-            format!("{}\0{}", style_key(&workspace, root), cast.key),
+            format!("{}\0{}", style_key(root), cast.key),
         )
     };
     check_cancelled(ctx)?;
@@ -568,7 +590,7 @@ pub fn run(
     let render_job = dir.join("job.json");
     let workspace = store.load_workspace(ws)?;
     let size = workspace.aspect.size();
-    let mode = mode_for(&workspace, claude_reads_skills);
+    let mode = mode_for(claude_reads_skills);
     let root = styles::repo_root(renderer_dir);
     let cancel = &*ctx.cancel;
     let progress = &ctx.progress;
@@ -636,7 +658,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Aspect, AudioTrack, Scene, Workspace};
+    use crate::model::{Aspect, AudioTrack, Line, LineTiming, Scene, Workspace};
     use crate::narration::NarrationFile;
     use crate::tts;
     use std::cell::RefCell;
@@ -675,7 +697,6 @@ mod tests {
             language: "Indonesia".to_string(),
             aspect: Aspect::Landscape,
             voice_id: String::new(),
-            animation_style: "custom".to_string(),
             dialogue: false,
         }
     }
@@ -751,22 +772,13 @@ mod tests {
         styles::repo_root(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../renderer"))
     }
 
-    fn notebook() -> Workspace {
-        Workspace {
-            animation_style: "notebook".to_string(),
-            dialogue: false,
-            ..workspace()
-        }
-    }
-
     #[test]
-    fn custom_style_gives_exactly_todays_scene_input() {
+    fn scene_input_puts_the_style_before_the_scene() {
         let w = workspace();
-        let style = style_block(&w, StyleMode::Custom, Path::new(".")).unwrap();
-        let input = build_scene_input(&w, &scene("Daun"), 90, &style, None);
-        let today = "Aturan visual:\nlatar putih, warna solid\n\nJudul adegan: Daun\nNarasi: Narasi Daun.\nGambaran visual: Visual Daun\n\nDurasi: 90 frame pada 30 fps (3.0 detik). Ukuran video: 1280x720.";
+        let input = build_scene_input(&w, &scene("Daun"), 90, "GAYA", None);
+        let today = "GAYA\n\nJudul adegan: Daun\nNarasi: Narasi Daun.\nGambaran visual: Visual Daun\n\nDurasi: 90 frame pada 30 fps (3.0 detik). Ukuran video: 1280x720.";
         assert_eq!(input, today);
-        let retry = build_scene_input(&w, &scene("Daun"), 90, &style, Some("rusak"));
+        let retry = build_scene_input(&w, &scene("Daun"), 90, "GAYA", Some("rusak"));
         assert_eq!(
             retry,
             format!(
@@ -776,68 +788,65 @@ mod tests {
     }
 
     #[test]
+    fn system_prompt_asks_for_3d_and_no_subtitles() {
+        for needle in ["<Adegan3D>", "`\"./dunia3d\"`", "useFrame", "subtitle", "sepertiga bawah"] {
+            assert!(SYSTEM.contains(needle), "missing {needle:?}");
+        }
+    }
+
+    #[test]
     fn read_mode_names_the_pack_files_and_the_no_copy_rule() {
-        let style = style_block(&notebook(), StyleMode::Read, &real_root()).unwrap();
+        let style = style_block(&workspace(), StyleMode::Read, &real_root()).unwrap();
         for needle in [
+            "Gaya animasi: Dunia 3D",
             "skills/remotion-best-practices/SKILL.md",
             "skills/remotion-markup/SKILL.md",
-            "styles/notebook.md",
-            "styles/notebook.tsx",
+            "styles/dunia-3d.md",
+            "styles/dunia-3d.tsx",
             "jangan disalin",
             "Aturan keras di prompt sistem menang",
-            "Catatan tambahan pengguna:\nlatar putih, warna solid",
+            "Aturan visual pengguna:\nlatar putih, warna solid",
         ] {
             assert!(style.contains(needle), "missing {needle:?} in:\n{style}");
         }
         for repo_path in [".claude/", "renderer/styles"] {
             assert!(!style.contains(repo_path), "{repo_path} leaked:\n{style}");
         }
-        let mut blank = notebook();
+        let mut blank = workspace();
         blank.visual_rules = "  \n".to_string();
         let style = style_block(&blank, StyleMode::Read, &real_root()).unwrap();
-        assert!(!style.contains("Catatan tambahan"));
+        assert!(!style.contains("Aturan visual pengguna"));
     }
 
     #[test]
     fn paste_mode_contains_guide_and_example_text_and_no_paths_to_read() {
-        let files = styles::load_files(&real_root(), "notebook").unwrap();
-        let style = style_block(&notebook(), StyleMode::Paste, &real_root()).unwrap();
+        let files = styles::load_files(&real_root()).unwrap();
+        let style = style_block(&workspace(), StyleMode::Paste, &real_root()).unwrap();
         assert!(style.contains(files.guide.trim()));
         assert!(style.contains(files.example.trim()));
         assert!(style.contains("jangan disalin"));
         assert!(style.contains("Aturan keras di prompt sistem menang"));
-        assert!(style.contains("Catatan tambahan pengguna:\nlatar putih, warna solid"));
-        for path in ["styles/notebook.md", "SKILL.md", "skills/"] {
+        assert!(style.contains("Aturan visual pengguna:\nlatar putih, warna solid"));
+        for path in ["styles/dunia-3d.md", "SKILL.md", "skills/"] {
             assert!(!style.contains(path), "{path} in paste mode");
         }
     }
 
     #[test]
-    fn unknown_style_acts_as_custom() {
-        let mut w = workspace();
-        w.animation_style = "hilang".to_string();
-        assert_eq!(mode_for(&w, true), StyleMode::Custom);
-        let custom = style_block(&workspace(), StyleMode::Custom, Path::new(".")).unwrap();
-        for mode in [StyleMode::Read, StyleMode::Paste, StyleMode::Custom] {
-            assert_eq!(style_block(&w, mode, Path::new(".")).unwrap(), custom);
-        }
-        assert_eq!(mode_for(&workspace(), true), StyleMode::Custom);
-        assert_eq!(mode_for(&notebook(), true), StyleMode::Read);
-        assert_eq!(mode_for(&notebook(), false), StyleMode::Paste);
+    fn the_setting_picks_read_or_paste() {
+        assert_eq!(mode_for(true), StyleMode::Read);
+        assert_eq!(mode_for(false), StyleMode::Paste);
     }
 
     #[test]
     fn missing_style_files_are_an_error_before_any_call() {
         let empty = tempfile::tempdir().unwrap();
         for mode in [StyleMode::Read, StyleMode::Paste] {
-            let err = style_block(&notebook(), mode, empty.path()).unwrap_err();
-            assert!(err.contains("notebook.md"), "got {err:?}");
+            let err = style_block(&workspace(), mode, empty.path()).unwrap_err();
+            assert!(err.contains("dunia-3d.md"), "got {err:?}");
             assert!(err.contains("tidak bisa dibaca"), "got {err:?}");
         }
         let (_dir, store, ws, id) = setup(&["Satu"], &[1.0]);
-        let mut w = store.load_workspace(&ws).unwrap();
-        w.animation_style = "notebook".to_string();
-        store.save_workspace(w).unwrap();
         let mut asked = false;
         let err = run_with(
             &store,
@@ -854,12 +863,12 @@ mod tests {
             fake_render,
         )
         .unwrap_err();
-        assert!(err.contains("notebook.md"), "got {err:?}");
+        assert!(err.contains("dunia-3d.md"), "got {err:?}");
         assert!(!asked);
     }
 
     #[test]
-    fn style_change_changes_the_scene_hash_and_same_style_keeps_it() {
+    fn scenes_are_reused_and_read_and_paste_share_them() {
         let (_dir, store, ws, id) = setup(&["Satu", "Dua"], &[1.0, 2.0]);
         let root = real_root();
         let count = std::cell::Cell::new(0);
@@ -880,30 +889,101 @@ mod tests {
             )
             .unwrap();
         };
-        go(StyleMode::Custom);
+        go(StyleMode::Paste);
         assert_eq!(count.replace(0), 2);
-        go(StyleMode::Custom);
+        go(StyleMode::Paste);
         assert_eq!(count.replace(0), 0, "same style reuses scenes");
-
-        let mut w = store.load_workspace(&ws).unwrap();
-        w.animation_style = "notebook".to_string();
-        store.save_workspace(w).unwrap();
-        go(StyleMode::Paste);
-        assert_eq!(count.replace(0), 2, "a new style rewrites every scene");
-        go(StyleMode::Paste);
-        assert_eq!(count.replace(0), 0);
         go(StyleMode::Read);
         assert_eq!(count.replace(0), 0, "read and paste share one style");
+    }
+
+    #[test]
+    fn flat_scenes_from_before_3d_are_written_again() {
+        let (_dir, store, ws, id) = setup(&["Satu"], &[1.0]);
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        // A scene written for the old "custom" style: its hash had no style part.
+        let s = scene("Satu");
+        let old = {
+            let text = format!("{}\0{}\0{}\0lottie-v1", s.title, s.narration, s.visual);
+            let d = Sha256::digest(text.as_bytes());
+            d.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>()
+        };
+        fs::create_dir_all(pdir.join(SCENES_DIR)).unwrap();
+        fs::write(pdir.join(SCENES_DIR).join(scene_file(0)), "OLD").unwrap();
+        let manifest = vec![Some(ManifestEntry::Full { hash: old, assets: Vec::new(), gaya: String::new() })];
+        Store::write_json(&pdir.join(SCENES_DIR).join(MANIFEST_FILE), &manifest).unwrap();
+        assert!(rewrites_all_scenes(&pdir), "the app warns before rewriting");
+        let mut asked = 0;
+        run_with(
+            &store,
+            &ws,
+            &id,
+            &ok_ctx(),
+            &real_root(),
+            StyleMode::Paste,
+            |_| {
+                asked += 1;
+                Ok("GOOD".to_string())
+            },
+            fake_check,
+            fake_render,
+        )
+        .unwrap();
+        assert_eq!(asked, 1);
+        assert!(!rewrites_all_scenes(&pdir), "3D scenes need no warning");
     }
 
     #[test]
     fn fingerprint_of_a_changed_guide_changes_the_scene_hash() {
         let s = scene("Satu");
         assert_ne!(
-            scene_hash(&s, "notebook\0aaa"),
-            scene_hash(&s, "notebook\0bbb")
+            scene_hash(&s, "dunia-3d\0aaa"),
+            scene_hash(&s, "dunia-3d\0bbb")
         );
-        assert_ne!(scene_hash(&s, ""), scene_hash(&s, "notebook\0aaa"));
+    }
+
+    // ---- captions ----
+
+    #[test]
+    fn a_plain_scene_is_one_caption_over_the_whole_scene() {
+        let track = AudioTrack { file: String::new(), duration_secs: 3.0, lines: Vec::new() };
+        let c = captions(&scene("Daun"), &track, 90);
+        assert_eq!(c, vec![JobCaption { text: "Narasi Daun.".into(), from: 0, to: 90 }]);
+        let mut empty = scene("Daun");
+        empty.narration = "  ".into();
+        assert!(captions(&empty, &track, 90).is_empty());
+    }
+
+    #[test]
+    fn a_conversation_captions_each_line_at_its_time() {
+        let mut s = scene("Obrolan");
+        s.lines = vec![
+            Line { speaker: "Raka".into(), text: "Halo semua.".into() },
+            Line { speaker: "Ilsa".into(), text: " Hai! ".into() },
+        ];
+        let timing = |speaker: &str, a: f64, b: f64| LineTiming {
+            speaker: speaker.into(),
+            start_secs: a,
+            end_secs: b,
+        };
+        let track = AudioTrack {
+            file: String::new(),
+            duration_secs: 3.0,
+            lines: vec![timing("Raka", 0.0, 1.2), timing("Ilsa", 1.5, 9.0)],
+        };
+        assert_eq!(
+            captions(&s, &track, 90),
+            vec![
+                JobCaption { text: "Halo semua.".into(), from: 0, to: 36 },
+                JobCaption { text: "Hai!".into(), from: 45, to: 90 },
+            ]
+        );
+        // Timings that don't match the lines: the whole text over the whole scene.
+        let short = AudioTrack { lines: vec![timing("Raka", 0.0, 1.0)], ..track };
+        assert_eq!(
+            captions(&s, &short, 90),
+            vec![JobCaption { text: "Halo semua. Hai!".into(), from: 0, to: 90 }]
+        );
     }
 
     // ---- retry ----
@@ -1031,8 +1111,8 @@ mod tests {
             &ws,
             &id,
             &ok_ctx(),
-            Path::new("."),
-            StyleMode::Custom,
+            &real_root(),
+            StyleMode::Paste,
             fake_ai,
             fake_check,
             |job| {
@@ -1081,8 +1161,8 @@ mod tests {
             &ws,
             &id,
             &ok_ctx(),
-            Path::new("."),
-            StyleMode::Custom,
+            &real_root(),
+            StyleMode::Paste,
             fake_ai,
             fake_check,
             fake_render,
@@ -1111,8 +1191,8 @@ mod tests {
             &ws,
             &id,
             &ok_ctx(),
-            Path::new("."),
-            StyleMode::Custom,
+            &real_root(),
+            StyleMode::Paste,
             |_| Err("AI tidak boleh dipanggil".to_string()),
             |_| Err("check tidak boleh dipanggil".to_string()),
             |job| {
@@ -1145,8 +1225,8 @@ mod tests {
             &ws,
             &id,
             &ok_ctx(),
-            Path::new("."),
-            StyleMode::Custom,
+            &real_root(),
+            StyleMode::Paste,
             fake_ai,
             fake_check,
             fake_render,
@@ -1164,8 +1244,8 @@ mod tests {
             &ws,
             &id,
             &ok_ctx(),
-            Path::new("."),
-            StyleMode::Custom,
+            &real_root(),
+            StyleMode::Paste,
             |input| {
                 asked.borrow_mut().push(input.to_string());
                 Ok("GOOD".to_string())
@@ -1187,8 +1267,8 @@ mod tests {
             &ws,
             &id,
             &ok_ctx(),
-            Path::new("."),
-            StyleMode::Custom,
+            &real_root(),
+            StyleMode::Paste,
             fake_ai,
             fake_check,
             fake_render,
@@ -1205,8 +1285,8 @@ mod tests {
             &ws,
             &id,
             &ok_ctx(),
-            Path::new("."),
-            StyleMode::Custom,
+            &real_root(),
+            StyleMode::Paste,
             |_| {
                 asked += 1;
                 Ok("GOOD".to_string())
@@ -1233,8 +1313,8 @@ mod tests {
             &ws,
             &id,
             &ok_ctx(),
-            Path::new("."),
-            StyleMode::Custom,
+            &real_root(),
+            StyleMode::Paste,
             fake_ai,
             fake_check,
             fake_render,
@@ -1246,8 +1326,8 @@ mod tests {
             &ws,
             &id,
             &ok_ctx(),
-            Path::new("."),
-            StyleMode::Custom,
+            &real_root(),
+            StyleMode::Paste,
             fake_ai,
             fake_check,
             |_| Err("Chrome mati".to_string()),
@@ -1270,8 +1350,8 @@ mod tests {
             &ws,
             &id,
             &ok_ctx(),
-            Path::new("."),
-            StyleMode::Custom,
+            &real_root(),
+            StyleMode::Paste,
             fake_ai,
             fake_check,
             fake_render,
@@ -1288,8 +1368,8 @@ mod tests {
             &ws,
             &id,
             &ok_ctx(),
-            Path::new("."),
-            StyleMode::Custom,
+            &real_root(),
+            StyleMode::Paste,
             fake_ai,
             fake_check,
             fake_render,
@@ -1308,8 +1388,8 @@ mod tests {
             &ws,
             &id,
             &ctx(cancel),
-            Path::new("."),
-            StyleMode::Custom,
+            &real_root(),
+            StyleMode::Paste,
             |_| {
                 asked = true;
                 Ok("GOOD".to_string())
@@ -1329,10 +1409,11 @@ mod tests {
     fn a_scene_gets_exactly_the_plain_input() {
         let (_dir, store, ws, id) = setup(&["Satu"], &[1.0]);
         let inputs = RefCell::new(Vec::new());
-        run_with(&store, &ws, &id, &ok_ctx(), Path::new("."), StyleMode::Custom,
+        run_with(&store, &ws, &id, &ok_ctx(), &real_root(), StyleMode::Paste,
             |input| { inputs.borrow_mut().push(input.to_string()); Ok("GOOD".into()) },
             fake_check, fake_render).unwrap();
-        let expected = build_scene_input(&workspace(), &scene("Satu"), 30, "Aturan visual:\nlatar putih, warna solid", None);
+        let style = style_block(&workspace(), StyleMode::Paste, &real_root()).unwrap();
+        let expected = build_scene_input(&workspace(), &scene("Satu"), 30, &style, None);
         assert_eq!(inputs.borrow()[0], expected);
         let manifest: serde_json::Value =
             Store::read_json(&store.project_dir(&ws, &id).unwrap().join("scenes/manifest.json")).unwrap();
@@ -1342,7 +1423,7 @@ mod tests {
     #[test]
     fn a_stored_scene_that_placed_a_lottie_animation_is_written_again() {
         let (_dir, store, ws, id) = setup(&["Satu", "Dua"], &[1.0, 1.0]);
-        run_with(&store, &ws, &id, &ok_ctx(), Path::new("."), StyleMode::Custom,
+        run_with(&store, &ws, &id, &ok_ctx(), &real_root(), StyleMode::Paste,
             |_| Ok("GOOD".into()), fake_check, fake_render).unwrap();
         // What a project made while Lottie existed looks like: scene one placed an animation.
         let path = store.project_dir(&ws, &id).unwrap().join(SCENES_DIR).join(MANIFEST_FILE);
@@ -1352,7 +1433,7 @@ mod tests {
         Store::write_json(&path, &manifest).unwrap();
 
         let asked = RefCell::new(Vec::new());
-        run_with(&store, &ws, &id, &ok_ctx(), Path::new("."), StyleMode::Custom,
+        run_with(&store, &ws, &id, &ok_ctx(), &real_root(), StyleMode::Paste,
             |input| { asked.borrow_mut().push(input.contains("Satu")); Ok("GOOD".into()) },
             fake_check, fake_render).unwrap();
         assert_eq!(*asked.borrow(), vec![true], "only the scene with the animation is written again");
@@ -1365,8 +1446,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         assert!(!rewrites_all_scenes(tmp.path()));
         std::fs::create_dir_all(tmp.path().join(SCENES_DIR)).unwrap();
-        std::fs::write(tmp.path().join(SCENES_DIR).join(MANIFEST_FILE), r#"[{"hash": "def", "assets": []}, {"hash": "ghi"}, null]"#).unwrap();
+        std::fs::write(tmp.path().join(SCENES_DIR).join(MANIFEST_FILE), r#"[{"hash": "def", "gaya": "dunia-3d"}, null]"#).unwrap();
         assert!(!rewrites_all_scenes(tmp.path()));
+        // Scenes from before 3D (no style) are written again once.
+        std::fs::write(tmp.path().join(SCENES_DIR).join(MANIFEST_FILE), r#"[{"hash": "def", "assets": []}, {"hash": "ghi"}, null]"#).unwrap();
+        assert!(rewrites_all_scenes(tmp.path()));
         std::fs::write(tmp.path().join(SCENES_DIR).join(MANIFEST_FILE), r#"["abc", null]"#).unwrap();
         assert!(rewrites_all_scenes(tmp.path()));
         let entries: Vec<Option<ManifestEntry>> = serde_json::from_str(

@@ -69,8 +69,6 @@ export function Library({ go, job, tick }: { go: Go; job: JobProgress | null; ti
         language: "Indonesia",
         aspect: "16:9",
         voice_id: "",
-        // Default style for new workspaces; must be an id in the catalogue (src-tauri/src/styles.rs).
-        animation_style: "notebook",
         dialogue: false,
       });
       setName("");

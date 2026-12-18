@@ -8,25 +8,15 @@ import {
 } from "../api";
 import type { Go } from "../App";
 import { ActorLibrary } from "../components/ActorLibrary";
-import { StylePicker } from "../components/StylePicker";
 import { PipelineDots, StatusPill } from "../components/ui";
 import { pipelineCells, projectStatus, stepsDone, usedSteps } from "../lib/pipeline";
 import { VoicePicker } from "../components/VoicePicker";
 
 const ASPECTS: { value: Aspect; label: string }[] = [
   { value: "16:9", label: "16:9, layar lebar (1280x720)" },
-  { value: "9:16", label: "9:16, vertikal (720x1280)" },
+  { value: "9:16", label: "9:16, vertikal untuk Shorts (720x1280)" },
   { value: "1:1", label: "1:1, persegi (720x720)" },
 ];
-
-/**
- * The visual rules every workspace was created with before animation styles existed. Under a preset
- * style this text ("flat, light background, no decoration") contradicts the style, so it is cleared
- * when a preset is picked; anything the user edited stays.
- */
-const OLD_DEFAULT_VISUAL_RULES =
-  "Gaya datar dan bersih, latar terang, warna solid, teks besar yang mudah dibaca, " +
-  "diagram sederhana tanpa banyak hiasan.";
 
 export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved: () => void }) {
   const [saved, setSaved] = useState<Workspace | null>(null);
@@ -36,7 +26,6 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState(false);
   const [pickedName, setPickedName] = useState<string | null>(null);
-  const [styleIds, setStyleIds] = useState<string[] | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -56,12 +45,6 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
   useEffect(() => {
     void load();
   }, [load]);
-  useEffect(() => {
-    api
-      .listStyles()
-      .then((list) => setStyleIds(list.map((s) => s.id)))
-      .catch(() => setStyleIds([]));
-  }, []);
 
   const dirty = saved !== null && draft !== null && JSON.stringify(saved) !== JSON.stringify(draft);
 
@@ -112,14 +95,6 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
     } catch (e) {
       setError(errorText(e));
     }
-  }
-
-  function pickStyle(id: string) {
-    setDraft((d) => {
-      if (!d) return d;
-      const clear = id !== "custom" && d.visual_rules.trim() === OLD_DEFAULT_VISUAL_RULES;
-      return { ...d, animation_style: id, visual_rules: clear ? "" : d.visual_rules };
-    });
   }
 
   function set<K extends keyof Workspace>(key: K, value: Workspace[K]) {
@@ -180,23 +155,19 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
               </small>
             </span>
           </label>
-          <StylePicker selected={draft.animation_style} onPick={pickStyle} />
           <p className="muted style-note">
-            Berlaku untuk video yang dibuat atau dibuat ulang setelah ini; video yang sudah ada tidak
-            berubah.
+            Semua video memakai gaya Dunia 3D: kota, tanah, dan benda 3D dengan kamera bergerak, label
+            penunjuk, dan teks kuning kata demi kata mengikuti suara.
           </p>
           <label className="field">
-            <span>
-              {styleIds !== null && styleIds.includes(draft.animation_style)
-                ? "Catatan visual tambahan (opsional)"
-                : "Aturan visual"}
-            </span>
+            <span>Catatan visual (opsional)</span>
             <textarea
               rows={4}
               value={draft.visual_rules}
+              placeholder="Contoh: suasana senja, warna gedung kebiruan, selalu tampilkan sungai."
               onChange={(e) => set("visual_rules", e.target.value)}
             />
-            <small>Warna, gaya gambar, dan ukuran teks pada animasi.</small>
+            <small>Suasana, warna, dan benda yang kamu mau di adegan 3D.</small>
           </label>
           <label className="field">
             <span>Aturan caption</span>

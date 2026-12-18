@@ -29,7 +29,6 @@ function ws(id: string, name: string): Workspace {
     language: "Indonesia",
     aspect: "16:9",
     voice_id: "",
-    animation_style: "notebook",
     dialogue: id === "ws1",
   };
 }
@@ -251,8 +250,6 @@ export function installMock(scenario: Scenario): void {
           claude_reads_skills: true,
           has_fish_key: true,
         };
-      case "list_styles":
-        return [{ id: "notebook", name: "Buku tulis", summary: "Garis buku dan coretan." }];
       case "list_voices":
         return { voices: [], has_more: false };
       case "list_actors":

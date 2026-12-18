@@ -26,6 +26,9 @@ pub struct Workspace {
     pub id: String,
     pub name: String,
     pub narration_rules: String,
+    /// Extra notes for the 3D scenes. The flat-style text every workspace was once created
+    /// with loads as empty, because it contradicts the 3D look.
+    #[serde(deserialize_with = "visual_rules_without_old_default")]
     pub visual_rules: String,
     /// Style notes for titles and descriptions (tone, required hashtags, words to avoid).
     #[serde(default)]
@@ -33,17 +36,19 @@ pub struct Workspace {
     pub language: String,
     pub aspect: Aspect,
     pub voice_id: String,
-    /// Id from the style catalogue; files from before styles existed load as `custom`.
-    #[serde(default = "custom_style")]
-    pub animation_style: String,
     /// The narration is a conversation between actors (each with their own voice) instead of
     /// one narrator. Off for files from before actors existed.
     #[serde(default)]
     pub dialogue: bool,
 }
 
-fn custom_style() -> String {
-    crate::styles::CUSTOM.to_string()
+/// The visual rules new workspaces got before animation styles existed.
+const OLD_DEFAULT_VISUAL_RULES: &str = "Gaya datar dan bersih, latar terang, warna solid, teks besar \
+yang mudah dibaca, diagram sederhana tanpa banyak hiasan.";
+
+fn visual_rules_without_old_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let text = String::deserialize(d)?;
+    Ok(if text.trim() == OLD_DEFAULT_VISUAL_RULES { String::new() } else { text })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,12 +251,30 @@ mod tests {
     }
 
     #[test]
-    fn workspace_without_animation_style_loads_as_custom() {
-        let ws: Workspace = serde_json::from_str(
-            r#"{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"16:9","voice_id":""}"#,
-        )
-        .unwrap();
-        assert_eq!(ws.animation_style, "custom");
+    fn workspace_with_an_old_animation_style_still_loads() {
+        // The style choice is gone (every video is Dunia 3D); the old field is ignored.
+        for style in ["notebook", "custom", "hilang"] {
+            let ws: Workspace = serde_json::from_str(&format!(
+                r#"{{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"9:16","voice_id":"","animation_style":"{style}"}}"#,
+            ))
+            .unwrap();
+            assert_eq!(ws.aspect, Aspect::Portrait);
+            let saved = serde_json::to_string(&ws).unwrap();
+            assert!(!saved.contains("animation_style"), "{saved}");
+        }
+    }
+
+    #[test]
+    fn the_old_flat_default_visual_rules_load_as_empty() {
+        let load = |rules: &str| -> Workspace {
+            serde_json::from_str(&format!(
+                r#"{{"id":"a","name":"n","narration_rules":"","visual_rules":{},"language":"Indonesia","aspect":"16:9","voice_id":""}}"#,
+                serde_json::to_string(rules).unwrap()
+            ))
+            .unwrap()
+        };
+        assert_eq!(load(OLD_DEFAULT_VISUAL_RULES).visual_rules, "");
+        assert_eq!(load("Suasana senja.").visual_rules, "Suasana senja.");
     }
 
     #[test]

@@ -1,14 +1,21 @@
 import React from "react";
-import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
+import { interpolate, useCurrentFrame } from "remotion";
+import { Adegan3D, Gedung, Tanah } from "./dunia3d";
 
 export default function Scene() {
   const frame = useCurrentFrame();
-  const r = interpolate(frame, [0, 30], [10, 120], { extrapolateRight: "clamp" });
+  const tinggi = interpolate(frame, [0, 30], [10, 120], { extrapolateRight: "clamp" });
   return (
-    <AbsoluteFill style={{ background: "#fff" }}>
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="100%" height="100%">
-        <circle cx="200" cy="200" r={r} fill="#2e8b6a" />
-      </svg>
-    </AbsoluteFill>
+    <Adegan3D
+      kamera={[
+        { frame: 0, posisi: [160, 90, 160], lihat: [0, 30, 0] },
+        { frame: 60, posisi: [120, 70, 180], lihat: [0, 40, 0] },
+      ]}
+      judul={{ kategori: "Uji", judul: "Gedung tumbuh" }}
+      label={[{ titik: [0, tinggi, 0], teks: "Puncak" }]}
+    >
+      <Tanah />
+      <Gedung posisi={[0, 0, 0]} tinggi={tinggi} />
+    </Adegan3D>
   );
 }

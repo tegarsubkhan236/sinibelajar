@@ -1,10 +1,14 @@
 // Usage: node render.mjs <check|render|actor> <job.json>
 //
 // job.json: { scenes: [{ file: string|null, title, narration, durationInFrames,
-//                        lines?: [{ actor, from, to }] }],
+//                        lines?: [{ actor, from, to }], captions?: [{ text, from, to }] }],
 //             width, height, fps, output,
 //             actors?: [{ id, file } | { id, images: { <ekspresi>: { diam, bicara } } }] }
 //   file === null renders the plain Fallback scene for that entry.
+//   Scenes are 3D: each one must use <Adegan3D> from "./dunia3d" (the app's kit, Dunia3D.tsx).
+//   captions are what is said in the scene and when (frames from the scene start); the app
+//   draws them word by word over the scene (teks-kata.mjs, TeksKata.tsx). Without captions the
+//   narration is spread over the whole scene.
 //   actors are actor drawings (one component each); scenes place them with
 //   `import { Aktor } from "./aktor"` and `<Aktor id="..."/>`. A scene's lines say which
 //   actor speaks when (frames from the scene start); the actor's mouth follows them.
@@ -25,12 +29,15 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { potongTeks } from "./teks-kata.mjs";
 import { validateActor, validateScene } from "./validate.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LICENSE_KEY = "free-license"; // individuals and teams of up to 3 people
 const BROWSER_TIMEOUT_MS = 90_000;
 const ACTOR_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
+// WebGL for the 3D scenes (three.js). "angle" uses the GPU where there is one.
+const CHROMIUM = { gl: "angle" };
 
 const emit = (message) => process.stdout.write(JSON.stringify(message) + "\n");
 let lastValue = -1;
@@ -71,6 +78,12 @@ function readJob(file) {
     const okLine = (l) =>
       known.has(l?.actor) && Number.isInteger(l.from) && Number.isInteger(l.to) && l.from >= 0 && l.to >= l.from;
     if (!Array.isArray(scene.lines) || !scene.lines.every(okLine)) throw new Error("Waktu bicara aktor tidak valid.");
+    // What is said, and when, for the word-by-word captions. Without it the whole narration
+    // is spread over the scene.
+    scene.captions = scene.captions ?? [{ text: scene.narration ?? "", from: 0, to: scene.durationInFrames }];
+    const okCaption = (c) =>
+      typeof c?.text === "string" && Number.isInteger(c.from) && Number.isInteger(c.to) && c.from >= 0 && c.to >= c.from;
+    if (!Array.isArray(scene.captions) || !scene.captions.every(okCaption)) throw new Error("Teks adegan tidak valid.");
   }
   return job;
 }
@@ -108,19 +121,24 @@ function writeProject(jobDir, job) {
   });
 
   writeActors(jobDir, job.actors);
+  fs.writeFileSync(path.join(jobDir, "dunia3d.tsx"), `export * from "../../Dunia3D";\n`);
   const imports = job.scenes.map((_, i) => `import Scene${i} from "./scene-${i}";`).join("\n");
   const sequences = job.scenes
     .map((s, i) => {
-      const inner =
+      const scene =
         s.lines.length > 0
           ? `<AdeganPercakapan lines={${JSON.stringify(s.lines)}}><Scene${i} /></AdeganPercakapan>`
           : `<Scene${i} />`;
+      // The fallback shows the narration itself, so it gets no word-by-word text on top.
+      const inner = s.file
+        ? `<TeksKata potongan={${JSON.stringify(potongTeks(s.captions))}}>${scene}</TeksKata>`
+        : scene;
       return `    <Series.Sequence durationInFrames={${s.durationInFrames}}>${inner}</Series.Sequence>`;
     })
     .join("\n");
   fs.writeFileSync(
     path.join(jobDir, "Video.tsx"),
-    `import React from "react";\nimport { Series } from "remotion";\nimport { AdeganPercakapan } from "../../Aktor";\n${imports}\n` +
+    `import React from "react";\nimport { Series } from "remotion";\nimport { AdeganPercakapan } from "../../Aktor";\nimport { TeksKata } from "../../TeksKata";\n${imports}\n` +
       `export const Video = () => (\n  <Series>\n${sequences}\n  </Series>\n);\n`,
   );
 
@@ -181,7 +199,7 @@ function validateFiles(job) {
   }
   for (const scene of job.scenes) {
     if (!scene.file) continue;
-    const problems = validateScene(fs.readFileSync(scene.file, "utf8"), { actorIds });
+    const problems = validateScene(fs.readFileSync(scene.file, "utf8"), { actorIds, wajib3D: true });
     if (problems.length > 0) throw new Error(problems.join("\n"));
   }
 }
@@ -194,7 +212,7 @@ async function prepare(jobDir, job) {
     entryPoint: path.join(jobDir, "index.ts"),
     onProgress: (percent) => progress(0.05 + 0.15 * (percent / 100), "Menggabungkan animasi"),
   });
-  const composition = await selectComposition({ serveUrl, id: "Video", logLevel: "error" });
+  const composition = await selectComposition({ serveUrl, id: "Video", chromiumOptions: CHROMIUM, logLevel: "error" });
   return { serveUrl, composition };
 }
 
@@ -214,6 +232,7 @@ async function check(jobDir, job) {
       output: path.join(jobDir, `check-${frame}.png`),
       timeoutInMilliseconds: BROWSER_TIMEOUT_MS,
       licenseKey: LICENSE_KEY,
+      chromiumOptions: CHROMIUM,
       logLevel: "error",
     });
   }
@@ -256,6 +275,7 @@ async function actor(jobDir, job) {
       output: frame === 0 ? job.output : path.join(jobDir, `speaking-${frame}.png`),
       timeoutInMilliseconds: BROWSER_TIMEOUT_MS,
       licenseKey: LICENSE_KEY,
+      chromiumOptions: CHROMIUM,
       logLevel: "error",
     });
   }
@@ -275,6 +295,7 @@ async function render(jobDir, job) {
     outputLocation: partial,
     timeoutInMilliseconds: BROWSER_TIMEOUT_MS,
     licenseKey: LICENSE_KEY,
+    chromiumOptions: CHROMIUM,
     logLevel: "error",
     onProgress: ({ progress: p }) => progress(0.2 + 0.8 * p, "Merender video"),
   });

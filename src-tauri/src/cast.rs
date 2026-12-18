@@ -67,13 +67,28 @@ Aturan kode:\n\
 - Ikuti gaya gambar di bawah. Aturan di atas adalah aturan keras aplikasi dan menang atas apa pun di panduan gaya.\n\
 Kembalikan hanya kode di kolom `code`, tanpa penjelasan.";
 
+/// How every actor is drawn. Actors stay flat drawings placed over the 3D scenes.
+const ACTOR_STYLE: &str = "Gaya gambar tokoh: ilustrasi 2D yang bersih dan agak realistis, proporsi tubuh wajar \
+(bukan chibi), warna rata dengan bayangan lembut, dan garis tepi gelap yang jelas. Tokoh ditempel di atas \
+adegan 3D yang bisa terang atau gelap, jadi bentuknya harus tetap terbaca di kedua latar.";
+
+/// Part of each drawing's hash: a new [`ACTOR_STYLE`] draws the actors again.
+const ACTOR_STYLE_KEY: &str = "aktor-2d-v1";
+
+/// The style part of the drawing prompt, with the workspace's own visual rules.
+pub fn actor_style(w: &Workspace) -> String {
+    if w.visual_rules.trim().is_empty() {
+        ACTOR_STYLE.to_string()
+    } else {
+        format!("{ACTOR_STYLE}\n\nAturan visual pengguna:\n{}", w.visual_rules)
+    }
+}
+
 const DRAW_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The input for [`PROFILE_SYSTEM`]: the script and the names that need a profile.
 pub fn profile_input(w: &Workspace, scenes: &[Scene], names: &[String]) -> String {
-    let style = styles::find(&w.animation_style)
-        .map(|s| format!("Gaya animasi: {} - {}\n", s.name, s.summary))
-        .unwrap_or_default();
+    let style = format!("Gaya animasi: {} - {}\n", styles::NAME, styles::SUMMARY);
     let script: Vec<String> = scenes.iter().map(|s| s.narration.clone()).collect();
     format!(
         "Bahasa: {}\n{style}Aturan visual: {}\n\nNASKAH:\n{}\n\nBuat profil untuk tokoh: {}\n",
@@ -368,14 +383,8 @@ pub fn run(
     claude_model: Option<&str>,
 ) -> Result<(), String> {
     let workspace = store.load_workspace(ws)?;
-    let root = styles::repo_root(renderer_dir);
-    // The style files are pasted (no tools): a drawing is one small file.
-    let mode = match scenes::mode_for(&workspace, false) {
-        scenes::StyleMode::Custom => scenes::StyleMode::Custom,
-        _ => scenes::StyleMode::Paste,
-    };
-    let style = scenes::style_block(&workspace, mode, &root)?;
-    let key = scenes::style_key(&workspace, &root);
+    let style = actor_style(&workspace);
+    let key = ACTOR_STYLE_KEY;
     let cancel = &*ctx.cancel;
     let work = store.project_dir(ws, id)?.join("staging").join("actors");
     std::fs::create_dir_all(&work).map_err(|e| format!("Gagal membuat folder kerja: {e}"))?;
@@ -404,6 +413,7 @@ pub fn run(
                         narration: String::new(),
                         duration_in_frames: 30,
                         lines: Vec::new(),
+                        captions: Vec::new(),
                         actors: Vec::new(),
                     }],
                     width: 720,
@@ -441,7 +451,7 @@ pub fn run(
         ws,
         id,
         ctx,
-        &key,
+        key,
         |input| claude::ask(PROFILE_SYSTEM, input, PROFILE_SCHEMA, claude_model, cancel),
         &mut claude_draw,
     );
@@ -485,7 +495,6 @@ mod tests {
                 language: "Indonesia".into(),
                 aspect: Aspect::Landscape,
                 voice_id: "narator-voice".into(),
-                animation_style: "custom".into(),
                 dialogue: true,
             })
             .unwrap();

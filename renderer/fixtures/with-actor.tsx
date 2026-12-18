@@ -1,11 +1,16 @@
 import React from "react";
-import { AbsoluteFill } from "remotion";
 import { Aktor } from "./aktor";
+import { Adegan3D, Tanah } from "./dunia3d";
 
 export default function Scene() {
   return (
-    <AbsoluteFill style={{ background: "#fffbe8" }}>
-      <Aktor id="raka" ekspresi="senang" style={{ position: "absolute", left: 100, top: 100, width: 300, height: 600 }} />
-    </AbsoluteFill>
+    <Adegan3D
+      kamera={[{ frame: 0, posisi: [0, 20, 80], lihat: [0, 10, 0] }]}
+      lapisan={
+        <Aktor id="raka" ekspresi="senang" style={{ position: "absolute", left: 100, top: 100, width: 300, height: 600 }} />
+      }
+    >
+      <Tanah />
+    </Adegan3D>
   );
 }

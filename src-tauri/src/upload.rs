@@ -1019,7 +1019,6 @@ mod tests {
                 language: "Indonesia".to_string(),
                 aspect: Aspect::Portrait,
                 voice_id: String::new(),
-                animation_style: "custom".to_string(),
                 dialogue: false,
             })
             .unwrap();

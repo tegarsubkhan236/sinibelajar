@@ -340,7 +340,7 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
               )}
               {step === "video" && view.scenes_rewrite_all && (
                 <p className="notice">
-                  Semua adegan akan ditulis ulang sekali karena dibuat dengan versi lama aplikasi.
+                  Semua adegan akan ditulis ulang sekali menjadi adegan 3D, karena dibuat dengan versi lama aplikasi.
                 </p>
               )}
               {step === "narration" && (

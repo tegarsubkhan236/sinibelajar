@@ -16,17 +16,24 @@ Aplikasi desktop (Windows) untuk membuat video animasi edukasi. Anda hanya menul
 
 Mengubah langkah sebelumnya menandai langkah sesudahnya "usang" sampai dijalankan ulang.
 
-## Gaya animasi
+## Gaya animasi: Dunia 3D
 
-Di pengaturan workspace Anda memilih satu dari 13 gaya animasi (Flat Design, Cartoon, Anime, Realistic (semi-realistis), Stylized 3D, Low Poly, Isometric, Whiteboard, Paper Cutout, Pixel Art, Motion Infographic, Kertas Buku Tulis, Doodle Garis), masing-masing dengan pratinjau video berulang. Anime, Realistis, dan 3D Bergaya hanya mendekati gayanya, karena animasi dibuat dari kode tanpa gambar. Workspace lama tetap memakai aturannya sendiri ("custom") sampai Anda memilih gaya.
+Semua video memakai satu gaya, **Dunia 3D**, seperti video penjelas di YouTube Shorts: kota, tanah, air, dan potongan tanah 3D dengan kamera yang bergerak pelan, judul kecil di pojok kiri atas, label penunjuk, kartu angka, dan teks kuning besar kata demi kata yang mengikuti suara. Pilihan 13 gaya sudah dihapus.
 
-Untuk gaya yang dipilih, Claude membaca panduan gaya, contoh adegan, dan skill Remotion sebelum menulis tiap adegan. Pembacaan dibatasi hanya ke folder itu. Di **Pengaturan** ada sakelar "Claude membaca skill" (aktif secara bawaan); bila dimatikan, isi file yang sama ditempel ke prompt tanpa alat apa pun. Catatan biaya (diukur pada satu adegan kecil): mode membaca sekitar $0,068, 5 giliran, 7,5 detik; mode tempel sekitar $0,0066, 2 giliran, 3,9 detik. Jadi membaca sekitar 10 kali lebih mahal dan 2 kali lebih lama. Mengganti gaya membuat semua adegan dibuat ulang.
+- Semua benda 3D dibuat dari kode (bentuk dasar dan tekstur yang dihitung), tanpa file model, gambar, atau font dari luar, jadi tidak ada lisensi aset.
+- Teks kata demi kata dibuat aplikasi dari narasi. Fish Audio tidak memberi waktu per kata, jadi waktunya diperkirakan dari panjang kata; pada percakapan, tiap kalimat tetap mengikuti waktu suaranya sendiri.
+- Bentuk video tetap diatur per workspace: 16:9 (bawaan), 9:16 untuk Shorts, atau 1:1.
+- Workspace dan project lama tetap terbuka. Pilihan gaya lamanya diabaikan, dan semua adegan lama ditulis ulang sekali menjadi 3D saat video dibuat lagi. Aturan visual bawaan lama ("Gaya datar dan bersih, ...") dikosongkan karena bertentangan dengan 3D.
+- Gambar aktor tetap 2D dan ditempel di atas adegan 3D. Aktor yang digambar Claude akan digambar ulang sekali; gambar aktor yang Anda unggah tidak berubah.
+- Adegan 3D butuh WebGL di Chrome yang dipakai Remotion. Di laptop tanpa GPU yang cocok, render bisa lebih lambat.
+
+Claude membaca panduan gaya, contoh adegan, dan skill Remotion sebelum menulis tiap adegan. Pembacaan dibatasi hanya ke folder itu. Di **Pengaturan** ada sakelar "Claude membaca skill" (aktif secara bawaan); bila dimatikan, isi file yang sama ditempel ke prompt tanpa alat apa pun. Catatan biaya (diukur pada satu adegan kecil, sebelum gaya 3D): mode membaca sekitar $0,068, 5 giliran, 7,5 detik; mode tempel sekitar $0,0066, 2 giliran, 3,9 detik.
 
 ## Lemo dan Lottie sudah dihapus
 
 Semua video dibuat dengan Remotion. Mesin Lemo (sinematik) dan aset Lottie (LottieFiles) sudah dihapus dari aplikasi.
 
-- Workspace yang dulu memakai Lemo otomatis memakai Remotion dengan gaya animasinya sendiri.
+- Workspace yang dulu memakai Lemo otomatis memakai Remotion.
 - Project yang videonya dibuat dengan Lemo perlu dibuat videonya lagi: jalankan **Suara** (bila belum ada), **Video**, lalu **Gabung**. Narasi dan aktor tetap.
 - Adegan yang dulu memakai animasi Lottie ditulis ulang saat video dibuat lagi. Video yang sudah jadi tidak berubah sampai dibuat ulang.
 - Sisa lama yang tidak dipakai lagi dan boleh Anda hapus sendiri: folder `lemo-opuscar` dan `lottie` di `%APPDATA%\com.tegarsubkhan236.sinibelajar\`, dan entri `lottiefiles-refresh-token` di Windows Credential Manager (Kredensial Windows).

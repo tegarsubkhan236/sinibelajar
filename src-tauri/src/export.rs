@@ -118,7 +118,6 @@ mod tests {
                 language: "Indonesia".into(),
                 aspect: Aspect::Landscape,
                 voice_id: String::new(),
-                animation_style: "custom".to_string(),
                 dialogue: false,
             })
             .unwrap();

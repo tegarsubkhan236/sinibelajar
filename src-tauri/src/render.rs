@@ -19,6 +19,10 @@ pub struct JobScene {
     /// When each actor speaks in this scene, so `<Aktor id="..."/>` moves its mouth by itself.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<JobLine>,
+    /// What is said when, for the word-by-word text the renderer draws over the scene.
+    /// Empty: the whole narration over the whole scene.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub captions: Vec<JobCaption>,
     /// Actors this scene may place; the job carries them in its own `actors`.
     #[serde(skip)]
     pub actors: Vec<JobActor>,
@@ -28,6 +32,14 @@ pub struct JobScene {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct JobLine {
     pub actor: String,
+    pub from: u32,
+    pub to: u32,
+}
+
+/// A stretch of speech in a scene, in frames.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JobCaption {
+    pub text: String,
     pub from: u32,
     pub to: u32,
 }
@@ -126,6 +138,7 @@ mod tests {
                 narration: "N".to_string(),
                 duration_in_frames: 45,
                 lines: Vec::new(),
+                captions: Vec::new(),
                 actors: Vec::new(),
             }],
             width: 1280,

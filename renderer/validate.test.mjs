@@ -155,3 +155,55 @@ test("an actor drawing follows the scene rules and cannot use the app modules", 
   assert.ok(validateActor(`import { Aktor } from "./aktor";\n${drawing}`).some((e) => /tidak punya aktor/.test(e)));
   assert.ok(validateActor(drawing.replace("<ellipse", "<image href=\"x\" /><ellipse")).some((e) => /<image>/.test(e)));
 });
+
+const SCENE_3D = `
+import React from "react";
+import { Color } from "three";
+import { Adegan3D, Gedung, Tanah, Muncul } from "./dunia3d";
+import { useCurrentFrame, interpolate } from "remotion";
+
+export default function Scene() {
+  const frame = useCurrentFrame();
+  const warna = new Color("#9ab");
+  return (
+    <Adegan3D kamera={[{ frame: 0, posisi: [100, 60, 100], lihat: [0, 20, 0] }]} langit="senja">
+      <Tanah />
+      <Muncul mulai={0}>
+        <Gedung posisi={[0, 0, 0]} tinggi={interpolate(frame, [0, 30], [10, 80])} warna={warna.getStyle()} />
+      </Muncul>
+    </Adegan3D>
+  );
+}
+`;
+
+test("a 3D scene with the app kit and named three imports passes", () => {
+  assert.deepEqual(validateScene(SCENE_3D, { wajib3D: true }), []);
+});
+
+test("the video step requires <Adegan3D>", () => {
+  const errors = validateScene(GOOD, { wajib3D: true });
+  assert.ok(errors.some((e) => /Adegan3D/.test(e)), JSON.stringify(errors));
+  assert.deepEqual(validateScene(GOOD), [], "other callers don't require it");
+});
+
+test("three loaders, renderers and namespace imports are refused", () => {
+  for (const name of ["TextureLoader", "WebGLRenderer", "FileLoader", "Cache", "WebGLRenderTarget"]) {
+    const errors = validateScene(SCENE_3D.replace("import { Color }", `import { Color, ${name} }`));
+    assert.ok(errors.some((e) => e.includes(name)), `${name}: ${JSON.stringify(errors)}`);
+  }
+  for (const line of ['import * as THREE from "three";', 'import THREE from "three";', 'import * as D from "./dunia3d";']) {
+    const errors = validateScene(SCENE_3D.replace('import { Color } from "three";', line));
+    assert.ok(errors.length > 0, line);
+  }
+});
+
+test("fiber and @remotion/three cannot be imported directly", () => {
+  for (const mod of ["@react-three/fiber", "@remotion/three", "three/examples/jsm/loaders/GLTFLoader"]) {
+    assertRejected(SCENE_3D.replace('from "three"', `from "${mod}"`), /tidak boleh|Impor/i);
+  }
+});
+
+test("an actor drawing cannot use the 3D kit", () => {
+  const errors = validateActor(SCENE_3D);
+  assert.ok(errors.length > 0);
+});

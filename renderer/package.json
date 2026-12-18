@@ -7,14 +7,18 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@react-three/fiber": "9.8.2",
     "@remotion/bundler": "4.0.550",
     "@remotion/renderer": "4.0.550",
+    "@remotion/three": "4.0.550",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "remotion": "4.0.550",
+    "three": "0.187.0",
     "typescript": "~6.0.3"
   },
   "devDependencies": {
-    "@types/react": "^19.1.8"
+    "@types/react": "^19.1.8",
+    "@types/three": "0.187.0"
   }
 }

@@ -347,7 +347,6 @@ mod tests {
                 language: "Indonesia".to_string(),
                 aspect: Aspect::Landscape,
                 voice_id: String::new(),
-                animation_style: "custom".to_string(),
                 dialogue: true,
             })
             .unwrap();

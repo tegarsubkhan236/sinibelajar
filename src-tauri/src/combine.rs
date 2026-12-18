@@ -350,7 +350,6 @@ mod tests {
                 language: "Indonesia".to_string(),
                 aspect: crate::model::Aspect::Landscape,
                 voice_id: String::new(),
-                animation_style: "custom".to_string(),
                 dialogue: false,
             })
             .unwrap();

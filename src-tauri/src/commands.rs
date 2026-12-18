@@ -630,25 +630,6 @@ pub fn save_settings(
 }
 
 #[derive(Debug, Serialize)]
-pub struct StyleInfo {
-    pub id: String,
-    pub name: String,
-    pub summary: String,
-}
-
-#[tauri::command]
-pub fn list_styles() -> Vec<StyleInfo> {
-    crate::styles::all()
-        .iter()
-        .map(|s| StyleInfo {
-            id: s.id.to_string(),
-            name: s.name.to_string(),
-            summary: s.summary.to_string(),
-        })
-        .collect()
-}
-
-#[derive(Debug, Serialize)]
 pub struct YoutubeStatus {
     pub has_client: bool,
     /// The Client ID is not a secret; it is shown so the user can check it.
@@ -786,7 +767,6 @@ mod tests {
                 language: "Indonesia".to_string(),
                 aspect: Aspect::Landscape,
                 voice_id: String::new(),
-                animation_style: "custom".to_string(),
                 dialogue: false,
             })
             .unwrap();

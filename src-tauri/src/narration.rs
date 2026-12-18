@@ -55,10 +55,8 @@ pub struct NarrationFile {
 
 /// The text sent to the AI. User text is copied verbatim.
 pub fn build_input(w: &Workspace, prompt: &str) -> String {
-    // Presets tell the writer which look the scene descriptions are for (no "foto" in a flat video).
-    let style = styles::find(&w.animation_style)
-        .map(|s| format!("\nGaya animasi: {} - {}", s.name, s.summary))
-        .unwrap_or_default();
+    // The writer learns which look the scene descriptions are for (no "foto" in a 3D video).
+    let style = format!("\nGaya animasi: {} - {}", styles::NAME, styles::SUMMARY);
     format!(
         "Bahasa narasi: {}\n\nATURAN NARASI:\n{}\n\nATURAN VISUAL (untuk kolom \"visual\"):\n{}{style}\n\nPERMINTAAN:\n{}\n",
         w.language, w.narration_rules, w.visual_rules, prompt
@@ -225,7 +223,6 @@ mod tests {
             language: "Indonesia".to_string(),
             aspect: Aspect::Landscape,
             voice_id: String::new(),
-            animation_style: "custom".to_string(),
             dialogue: false,
         }
     }
@@ -280,17 +277,13 @@ mod tests {
     }
 
     #[test]
-    fn narration_input_mentions_the_style_for_presets_only() {
-        let custom = build_input(&workspace("aturan"), "minta");
-        assert!(!custom.contains("Gaya animasi"));
-        let mut w = workspace("aturan");
-        w.animation_style = "notebook".to_string();
-        let input = build_input(&w, "minta");
-        let style = crate::styles::find("notebook").unwrap();
-        assert!(input.contains(&format!("Gaya animasi: {} - {}", style.name, style.summary)));
-        assert!(input.contains("gaya datar dan bersih"));
-        w.animation_style = "hilang".to_string();
-        assert_eq!(build_input(&w, "minta"), custom);
+    fn narration_input_mentions_the_3d_style() {
+        let input = build_input(&workspace("aturan"), "minta");
+        assert!(input.contains(&format!(
+            "Gaya animasi: {} - {}",
+            crate::styles::NAME,
+            crate::styles::SUMMARY
+        )));
     }
 
     #[test]

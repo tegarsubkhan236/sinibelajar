@@ -11,6 +11,7 @@
 use crate::actors;
 use crate::anime;
 use crate::claude;
+use crate::gemini;
 use crate::jobs::JobCtx;
 use crate::model::{Actor, Scene, Step, StepStatus, Workspace};
 use crate::narration::{self, NarrationFile};
@@ -124,8 +125,19 @@ fn scenes_of(dir: &Path) -> Result<Vec<Scene>, String> {
     )
 }
 
+/// What became of one drawing.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Drawn {
+    /// The style key the drawing was really made for, when it is not the run's: a Claude
+    /// drawing made because the anime pictures failed is recorded under the key without
+    /// pictures, so the next run tries the pictures again.
+    pub style_key: Option<String>,
+    /// What the user should know about this drawing (added to the step's notes).
+    pub note: Option<String>,
+}
+
 /// Draws one actor's illustration files, reporting `(fraction, message)` along the way.
-pub type Draw<'a> = dyn FnMut(&Actor, &mut dyn FnMut(f32, &str)) -> Result<(), String> + 'a;
+pub type Draw<'a> = dyn FnMut(&Actor, &mut dyn FnMut(f32, &str)) -> Result<Drawn, String> + 'a;
 
 /// Same as [`run`], with Claude's profiles and the drawing injected for tests.
 /// `draw` writes the actor's illustration files; `style_key` says which style it is for.
@@ -211,6 +223,11 @@ pub fn run_with(
             .iter()
             .find(|a| a.id == role.actor_id)
             .expect("role actor exists");
+        // Pictures the user uploaded are theirs: never drawn over, only reported on.
+        if actors::is_uploaded(store, ws, &actor.id) {
+            notes.extend(actors::upload_notes(store, ws, actor));
+            continue;
+        }
         if actors::art_is_current(store, ws, actor, style_key) {
             continue;
         }
@@ -220,7 +237,11 @@ pub fn run_with(
             (ctx.progress)(base + 0.8 / count as f32 * part.clamp(0.0, 1.0), message)
         };
         match draw(actor, &mut sub) {
-            Ok(()) => actors::mark_art(store, ws, &actor.id, &actors::art_hash(actor, style_key))?,
+            Ok(drawn) => {
+                let key = drawn.style_key.as_deref().unwrap_or(style_key);
+                actors::mark_art(store, ws, &actor.id, &actors::art_hash(actor, key))?;
+                notes.extend(drawn.note);
+            }
             // An illustration that failed is not worth losing the cast over: scenes draw the
             // actor from its description instead, and the next run tries again.
             Err(e) if e == "Dibatalkan" => return Err(e),
@@ -378,6 +399,64 @@ fn keep_pictures(files: &actors::ArtFiles, made: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Makes one actor's drawing files, reporting `(fraction, message)` along the way.
+pub type MakeArt<'a> = dyn FnMut(&Actor, &mut dyn FnMut(f32, &str)) -> Result<(), String> + 'a;
+
+/// Anime pictures as the first choice of a drawing, with what falling back to Claude needs.
+pub struct Pictures<'a> {
+    /// Makes every picture of the actor (Gemini).
+    pub draw: Box<MakeArt<'a>>,
+    /// The run's style key without pictures: a Claude drawing made instead is recorded
+    /// under it, so the next run tries the pictures again.
+    pub plain_key: String,
+    /// Why the pictures stopped working in this run (key, quota, model or connection), so
+    /// the other actors go straight to Claude instead of waiting on the same error.
+    pub down: Option<String>,
+}
+
+/// Draws one actor: the anime pictures when there are any, else, or when they fail, the
+/// Claude drawing (`claude`). A failure of the pictures is a note, never the end of the
+/// step; `claude_current` says a Claude drawing from an earlier fallback is still good.
+pub fn draw_one(
+    actor: &Actor,
+    progress: &mut dyn FnMut(f32, &str),
+    pictures: Option<&mut Pictures>,
+    claude_current: bool,
+    claude: &mut MakeArt,
+) -> Result<Drawn, String> {
+    let Some(pics) = pictures else {
+        claude(actor, progress)?;
+        return Ok(Drawn::default());
+    };
+    let note = match &pics.down {
+        Some(_) => format!(
+            "Gambar anime {} tidak dicoba karena layanan gambar gagal di aktor sebelumnya, jadi dipakai gambar Claude.",
+            actor.name
+        ),
+        None => match (pics.draw)(actor, progress) {
+            Ok(()) => return Ok(Drawn::default()),
+            Err(e) if e == "Dibatalkan" => return Err(e),
+            Err(e) => {
+                if !gemini::is_refusal(&e) {
+                    pics.down = Some(e.clone());
+                }
+                format!(
+                    "Gambar anime {} gagal dibuat ({e}), jadi dipakai gambar Claude. Langkah Aktor berikutnya mencoba gambar anime lagi.",
+                    actor.name
+                )
+            }
+        },
+    };
+    if !claude_current {
+        progress(0.0, &format!("Menggambar {} dengan Claude…", actor.name));
+        claude(actor, progress).map_err(|e| format!("{e} ({note})"))?;
+    }
+    Ok(Drawn {
+        style_key: Some(pics.plain_key.clone()),
+        note: Some(note),
+    })
+}
+
 /// Runs the step for real: Claude for the profiles; Gemini (with `gemini` = key and model)
 /// or Claude and the renderer for the drawings.
 pub fn run(
@@ -397,15 +476,91 @@ pub fn run(
         _ => scenes::StyleMode::Paste,
     };
     let style = scenes::style_block(&workspace, mode, &root)?;
-    let key = scenes::style_key(&workspace, &root);
+    let plain_key = scenes::style_key(&workspace, &root);
     // Pictures from another source or model are made again.
     let key = match gemini {
-        Some((_, model)) => format!("{key}\0gemini:{model}"),
-        None => key,
+        Some((_, model)) => format!("{plain_key}\0gemini:{model}"),
+        None => plain_key.clone(),
     };
     let cancel = &*ctx.cancel;
     let work = store.project_dir(ws, id)?.join("staging").join("actors");
     std::fs::create_dir_all(&work).map_err(|e| format!("Gagal membuat folder kerja: {e}"))?;
+
+    let mut pictures = gemini.map(|(api_key, model)| Pictures {
+        plain_key: plain_key.clone(),
+        down: None,
+        draw: Box::new({
+            let work = work.clone();
+            move |actor: &Actor, progress: &mut dyn FnMut(f32, &str)| {
+                let files = actors::art_files(store, ws, &actor.id)?;
+                let made = work.join(&actor.id);
+                let _ = std::fs::remove_dir_all(&made);
+                anime::draw(api_key, model, actor, &made, cancel, &mut |done, total| {
+                    progress(
+                        done as f32 / total as f32,
+                        &format!("Menggambar {} dengan Gemini ({done}/{total})…", actor.name),
+                    )
+                })?;
+                keep_pictures(&files, &made)
+            }
+        }),
+    });
+    let mut claude_draw = |actor: &Actor, _: &mut dyn FnMut(f32, &str)| -> Result<(), String> {
+        let files = actors::art_files(store, ws, &actor.id)?;
+        let draft = work.join(format!("{}.tsx", actor.id));
+        let still = work.join(format!("{}.png", actor.id));
+        let code = scenes::generate_with_retry(
+            |prev| {
+                let reply = claude::ask(
+                    DRAW_SYSTEM,
+                    &draw_input(&style, actor, prev),
+                    scenes::SCHEMA,
+                    claude_model,
+                    cancel,
+                )?;
+                Ok(scenes::extract_code(&reply))
+            },
+            |code| {
+                std::fs::write(&draft, code).map_err(|e| format!("Gagal menulis gambar: {e}"))?;
+                let job = Job {
+                    scenes: vec![JobScene {
+                        file: Some(draft.to_string_lossy().to_string()),
+                        title: actor.name.clone(),
+                        narration: String::new(),
+                        duration_in_frames: 30,
+                        assets: Vec::new(),
+                        lines: Vec::new(),
+                        actors: Vec::new(),
+                    }],
+                    width: 720,
+                    height: 720,
+                    fps: 30,
+                    output: still.to_string_lossy().to_string(),
+                    assets: Vec::new(),
+                    actors: Vec::new(),
+                };
+                render::run_node(
+                    renderer_dir,
+                    "actor",
+                    &job,
+                    &work.join("actor-job.json"),
+                    cancel,
+                    DRAW_TIMEOUT,
+                    &mut |_, _| {},
+                )
+                .map_err(|e| format!("{e}\n\nKode sebelumnya:\n{code}"))
+            },
+        )?
+        .ok_or("tiga kali percobaan ditolak pemeriksa gambar".to_string())?;
+        std::fs::write(&files.code, code).map_err(|e| format!("Gagal menyimpan gambar: {e}"))?;
+        std::fs::copy(&still, &files.still).map_err(|e| format!("Gagal menyimpan gambar: {e}"))?;
+        // A Claude drawing replaces older anime pictures (the key was removed).
+        if files.images.exists() {
+            std::fs::remove_dir_all(&files.images)
+                .map_err(|e| format!("Gagal menghapus gambar lama: {e}"))?;
+        }
+        Ok(())
+    };
 
     let result = run_with(
         store,
@@ -415,74 +570,19 @@ pub fn run(
         &key,
         |input| claude::ask(PROFILE_SYSTEM, input, PROFILE_SCHEMA, claude_model, cancel),
         &mut |actor, progress| {
-            let files = actors::art_files(store, ws, &actor.id)?;
-            if let Some((api_key, model)) = gemini {
-                let made = work.join(&actor.id);
-                let _ = std::fs::remove_dir_all(&made);
-                anime::draw(api_key, model, actor, &made, cancel, &mut |done, total| {
-                    progress(
-                        done as f32 / total as f32,
-                        &format!("Menggambar {} dengan Gemini ({done}/{total})…", actor.name),
-                    )
-                })?;
-                return keep_pictures(&files, &made);
-            }
-            let draft = work.join(format!("{}.tsx", actor.id));
-            let still = work.join(format!("{}.png", actor.id));
-            let code = scenes::generate_with_retry(
-                |prev| {
-                    let reply = claude::ask(
-                        DRAW_SYSTEM,
-                        &draw_input(&style, actor, prev),
-                        scenes::SCHEMA,
-                        claude_model,
-                        cancel,
-                    )?;
-                    Ok(scenes::extract_code(&reply))
-                },
-                |code| {
-                    std::fs::write(&draft, code)
-                        .map_err(|e| format!("Gagal menulis gambar: {e}"))?;
-                    let job = Job {
-                        scenes: vec![JobScene {
-                            file: Some(draft.to_string_lossy().to_string()),
-                            title: actor.name.clone(),
-                            narration: String::new(),
-                            duration_in_frames: 30,
-                            assets: Vec::new(),
-                            lines: Vec::new(),
-                            actors: Vec::new(),
-                        }],
-                        width: 720,
-                        height: 720,
-                        fps: 30,
-                        output: still.to_string_lossy().to_string(),
-                        assets: Vec::new(),
-                        actors: Vec::new(),
-                    };
-                    render::run_node(
-                        renderer_dir,
-                        "actor",
-                        &job,
-                        &work.join("actor-job.json"),
-                        cancel,
-                        DRAW_TIMEOUT,
-                        &mut |_, _| {},
-                    )
-                    .map_err(|e| format!("{e}\n\nKode sebelumnya:\n{code}"))
-                },
-            )?
-            .ok_or("tiga kali percobaan ditolak pemeriksa gambar".to_string())?;
-            std::fs::write(&files.code, code)
-                .map_err(|e| format!("Gagal menyimpan gambar: {e}"))?;
-            std::fs::copy(&still, &files.still)
-                .map_err(|e| format!("Gagal menyimpan gambar: {e}"))?;
-            // A Claude drawing replaces older anime pictures (the key was removed).
-            if files.images.exists() {
-                std::fs::remove_dir_all(&files.images)
-                    .map_err(|e| format!("Gagal menghapus gambar lama: {e}"))?;
-            }
-            Ok(())
+            // A Claude drawing kept from an earlier fallback is not made again.
+            let claude_current = pictures.is_some()
+                && actors::art_is_current(store, ws, actor, &plain_key)
+                && actors::art_files(store, ws, &actor.id)
+                    .map(|f| f.code.is_file())
+                    .unwrap_or(false);
+            draw_one(
+                actor,
+                progress,
+                pictures.as_mut(),
+                claude_current,
+                &mut claude_draw,
+            )
         },
     );
     let _ = std::fs::remove_dir_all(&work);
@@ -574,14 +674,14 @@ mod tests {
     fn drawing_ok(
         store: &Store,
         ws: &str,
-    ) -> impl FnMut(&Actor, &mut dyn FnMut(f32, &str)) -> Result<(), String> {
+    ) -> impl FnMut(&Actor, &mut dyn FnMut(f32, &str)) -> Result<Drawn, String> {
         let (store_root, ws) = (store.workspace_dir(ws).unwrap(), ws.to_string());
         move |a: &Actor, _: &mut dyn FnMut(f32, &str)| {
             let _ = &ws;
             let d = store_root.join(actors::DIR);
             std::fs::create_dir_all(&d).unwrap();
             std::fs::write(d.join(format!("{}.tsx", a.id)), "kode").unwrap();
-            Ok(())
+            Ok(Drawn::default())
         }
     }
 
@@ -648,6 +748,44 @@ mod tests {
     }
 
     #[test]
+    fn uploaded_pictures_are_never_drawn_over_and_their_gaps_are_noted() {
+        let (_d, store, ws, id) = setup("lemo");
+        let raka = existing(&store, &ws, "Raka", "");
+        existing(&store, &ws, "Ilsa", "");
+        let mut copy = |raw: &[u8], out: &std::path::Path, _: bool| {
+            std::fs::write(out, raw).map_err(|e| e.to_string())
+        };
+        actors::save_upload_with(&store, &ws, &raka.id, "biasa", b"p", &mut copy).unwrap();
+        let drawn = RefCell::new(Vec::new());
+        let mut draw = drawing_ok(&store, &ws);
+        let mut tracking = |a: &Actor, p: &mut dyn FnMut(f32, &str)| {
+            drawn.borrow_mut().push(a.name.clone());
+            draw(a, p)
+        };
+        run_with(
+            &store,
+            &ws,
+            &id,
+            &ctx(),
+            "g",
+            |_| unreachable!(),
+            &mut tracking,
+        )
+        .unwrap();
+        assert_eq!(
+            *drawn.borrow(),
+            vec!["Ilsa".to_string()],
+            "Raka is the user's"
+        );
+        let notes = load(&store.project_dir(&ws, &id).unwrap()).notes;
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains("Gambar unggahan Raka belum lengkap"),
+            "{notes:?}"
+        );
+    }
+
+    #[test]
     fn a_failed_drawing_is_a_note_not_a_failure() {
         let (_d, store, ws, id) = setup("lemo");
         existing(&store, &ws, "Raka", "");
@@ -669,6 +807,226 @@ mod tests {
         assert!(!cast.notes.iter().any(|n| n.contains("suara")));
     }
 
+    fn pictures<'a>(
+        calls: &'a RefCell<usize>,
+        answer: &'a dyn Fn() -> Result<(), String>,
+    ) -> Pictures<'a> {
+        Pictures {
+            plain_key: "gaya".into(),
+            down: None,
+            draw: Box::new(move |_: &Actor, _: &mut dyn FnMut(f32, &str)| {
+                *calls.borrow_mut() += 1;
+                answer()
+            }),
+        }
+    }
+
+    fn actor_named(name: &str) -> Actor {
+        Actor {
+            id: name.to_lowercase(),
+            name: name.into(),
+            appearance: "rambut hitam".into(),
+            personality: String::new(),
+            voice_id: String::new(),
+            voice_title: String::new(),
+        }
+    }
+
+    #[test]
+    fn without_pictures_claude_draws_as_before() {
+        let claude = RefCell::new(0);
+        let drawn = draw_one(
+            &actor_named("Raka"),
+            &mut |_, _| {},
+            None,
+            false,
+            &mut |_, _| {
+                *claude.borrow_mut() += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(drawn, Drawn::default());
+        assert_eq!(*claude.borrow(), 1);
+    }
+
+    #[test]
+    fn pictures_that_work_need_no_claude() {
+        let calls = RefCell::new(0);
+        let ok = || Ok(());
+        let mut pics = pictures(&calls, &ok);
+        let drawn = draw_one(
+            &actor_named("Raka"),
+            &mut |_, _| {},
+            Some(&mut pics),
+            false,
+            &mut |_, _| panic!("no Claude drawing"),
+        )
+        .unwrap();
+        assert_eq!(drawn, Drawn::default());
+        assert_eq!(*calls.borrow(), 1);
+    }
+
+    #[test]
+    fn a_quota_error_falls_back_to_claude_and_the_next_actor_skips_the_pictures() {
+        let calls = RefCell::new(0);
+        let quota = || {
+            Err(
+                "Kuota atau batas Gemini habis (quota exceeded). Coba lagi sebentar lagi."
+                    .to_string(),
+            )
+        };
+        let mut pics = pictures(&calls, &quota);
+        let claude = RefCell::new(0);
+        let mut claude_draw = |_: &Actor, _: &mut dyn FnMut(f32, &str)| {
+            *claude.borrow_mut() += 1;
+            Ok(())
+        };
+        let first = draw_one(
+            &actor_named("Raka"),
+            &mut |_, _| {},
+            Some(&mut pics),
+            false,
+            &mut claude_draw,
+        )
+        .unwrap();
+        assert_eq!(
+            first.style_key.as_deref(),
+            Some("gaya"),
+            "recorded as a Claude drawing"
+        );
+        let note = first.note.unwrap();
+        assert!(
+            note.contains("Raka")
+                && note.contains("quota exceeded")
+                && note.contains("gambar Claude"),
+            "{note}"
+        );
+        let second = draw_one(
+            &actor_named("Ilsa"),
+            &mut |_, _| {},
+            Some(&mut pics),
+            false,
+            &mut claude_draw,
+        )
+        .unwrap();
+        assert_eq!(
+            *calls.borrow(),
+            1,
+            "the pictures are not tried again in this run"
+        );
+        assert_eq!(*claude.borrow(), 2);
+        assert!(second.note.unwrap().contains("tidak dicoba"));
+    }
+
+    #[test]
+    fn a_refused_picture_falls_back_for_that_actor_only() {
+        let calls = RefCell::new(0);
+        let refused = || {
+            Err(format!(
+                "Gemini menolak permintaan gambar (SAFETY). {}",
+                gemini::REFUSED_HINT
+            ))
+        };
+        let mut pics = pictures(&calls, &refused);
+        for name in ["Raka", "Ilsa"] {
+            let drawn = draw_one(
+                &actor_named(name),
+                &mut |_, _| {},
+                Some(&mut pics),
+                false,
+                &mut |_, _| Ok(()),
+            )
+            .unwrap();
+            assert!(drawn.note.unwrap().contains("SAFETY"));
+        }
+        assert_eq!(*calls.borrow(), 2, "every actor still tries its pictures");
+        assert!(pics.down.is_none());
+    }
+
+    #[test]
+    fn a_claude_drawing_from_an_earlier_fallback_is_kept() {
+        let calls = RefCell::new(0);
+        let quota = || Err("Kuota habis".to_string());
+        let mut pics = pictures(&calls, &quota);
+        let drawn = draw_one(
+            &actor_named("Raka"),
+            &mut |_, _| {},
+            Some(&mut pics),
+            true,
+            &mut |_, _| panic!("the kept drawing is not made again"),
+        )
+        .unwrap();
+        assert_eq!(drawn.style_key.as_deref(), Some("gaya"));
+    }
+
+    #[test]
+    fn cancel_stops_and_a_failed_fallback_names_both_reasons() {
+        let calls = RefCell::new(0);
+        let cancelled = || Err("Dibatalkan".to_string());
+        let mut pics = pictures(&calls, &cancelled);
+        let err = draw_one(
+            &actor_named("Raka"),
+            &mut |_, _| {},
+            Some(&mut pics),
+            false,
+            &mut |_, _| panic!("no Claude after a cancel"),
+        )
+        .unwrap_err();
+        assert_eq!(err, "Dibatalkan");
+
+        let quota = || Err("Kuota habis".to_string());
+        let mut pics = pictures(&calls, &quota);
+        let err = draw_one(
+            &actor_named("Raka"),
+            &mut |_, _| {},
+            Some(&mut pics),
+            false,
+            &mut |_, _| Err("renderer rusak".into()),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("renderer rusak") && err.contains("Kuota habis"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_fallback_is_recorded_under_the_plain_key_so_the_next_run_tries_pictures_again() {
+        let (_d, store, ws, id) = setup("remotion");
+        let raka = existing(&store, &ws, "Raka", "v1");
+        existing(&store, &ws, "Ilsa", "v2");
+        let mut draw = drawing_ok(&store, &ws);
+        run_with(
+            &store,
+            &ws,
+            &id,
+            &ctx(),
+            "gaya\0gemini:m",
+            |_| unreachable!(),
+            &mut |a, p| {
+                draw(a, p)?;
+                Ok(Drawn {
+                    style_key: Some("gaya".into()),
+                    note: Some(format!("cadangan {}", a.name)),
+                })
+            },
+        )
+        .unwrap();
+        assert!(actors::art_is_current(&store, &ws, &raka, "gaya"));
+        assert!(!actors::art_is_current(
+            &store,
+            &ws,
+            &raka,
+            "gaya\0gemini:m"
+        ));
+        let cast = load(&store.project_dir(&ws, &id).unwrap());
+        assert_eq!(
+            cast.notes,
+            vec!["cadangan Raka".to_string(), "cadangan Ilsa".to_string()]
+        );
+    }
+
     #[test]
     fn a_missing_profile_fails_the_step_and_saves_nothing() {
         let (_d, store, ws, id) = setup("remotion");
@@ -679,7 +1037,7 @@ mod tests {
             &ctx(),
             "g",
             |_| Ok(profiles(&["Raka"])),
-            &mut |_, _| Ok(()),
+            &mut |_, _| Ok(Drawn::default()),
         )
         .unwrap_err();
         assert!(err.contains("Ilsa"), "got {err}");

@@ -92,7 +92,9 @@ fn picture_actor(id: &str, dir: &std::path::Path) -> Option<(JobActor, Vec<u8>)>
     let mut images = std::collections::BTreeMap::new();
     let mut bytes = Vec::new();
     for e in crate::anime::EXPRESSIONS {
-        let (closed, open) = crate::anime::pose_files(dir, e);
+        let closed = crate::anime::pose_files(dir, e).0;
+        // Without an open-mouth picture the actor keeps its mouth closed while speaking.
+        let open = crate::anime::speaking_picture(dir, e);
         bytes.extend(fs::read(&closed).ok()?);
         bytes.extend(fs::read(&open).ok()?);
         images.insert(

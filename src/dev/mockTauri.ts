@@ -193,16 +193,43 @@ function view(p: Project): ProjectView {
   };
 }
 
+const EXPRESSION_LABELS = ["Biasa", "Senang", "Kaget", "Serius", "Sedih"];
+
+function mockPictures(name: string) {
+  const slots = [{ slot: "sheet", label: "Lembar karakter (acuan)", optional: true }];
+  for (const label of EXPRESSION_LABELS) {
+    const key = label.toLowerCase();
+    slots.push({ slot: key, label: `${label}, mulut tertutup`, optional: false });
+    slots.push({ slot: `${key}-bicara`, label: `${label}, mulut terbuka`, optional: true });
+  }
+  return slots.map((s) => ({
+    ...s,
+    prompt: `Modern Japanese TV anime style. Character: ${name}. ${s.label}. Background: flat pure green (#00FF00).`,
+    path: null,
+    version: null,
+  }));
+}
+
+const PICTURES = {
+  uploaded: false,
+  negative_prompt: "text, watermark, logo, signature, multiple characters",
+  picture_notes: [] as string[],
+};
+
 const ACTORS = [
   {
     actor: { id: "raka", name: "Raka", appearance: "remaja, rambut ikal, jaket hijau", personality: "penasaran", voice_id: "v1", voice_title: "Raka muda" },
     still: null,
     still_version: null,
+    ...PICTURES,
+    pictures: mockPictures("Raka"),
   },
   {
     actor: { id: "sari", name: "Sari", appearance: "guru muda, kerudung biru", personality: "sabar", voice_id: "", voice_title: "" },
     still: null,
     still_version: null,
+    ...PICTURES,
+    pictures: mockPictures("Sari"),
   },
 ];
 
@@ -312,6 +339,7 @@ export function installMock(scenario: Scenario): void {
       case "save_actor":
       case "delete_actor":
       case "redraw_actor":
+      case "upload_actor_picture":
         return ACTORS;
       case "set_cast_role": {
         const found = (PROJECTS[args.workspace as string] ?? []).find((p) => p.id === args.project);

@@ -11,6 +11,14 @@ pub const BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 /// Nano Banana 2.1, Google's recommended image model for new work (December 2026).
 pub const DEFAULT_MODEL: &str = "gemini-nano-banana-2.1";
 const ATTEMPTS: u64 = 3;
+/// Ends every message about a picture Gemini would not make for this actor's looks.
+pub const REFUSED_HINT: &str = "Ubah penampilan aktor lalu coba lagi.";
+
+/// True when Gemini refused this one picture (its content), so other actors may still work;
+/// false for a key, quota, model or connection problem, which stops every picture.
+pub fn is_refusal(error: &str) -> bool {
+    error.ends_with(REFUSED_HINT)
+}
 
 /// A picture sent along with the prompt (a character sheet, a pose to edit).
 pub struct Reference {
@@ -49,7 +57,7 @@ pub fn request_body(prompt: &str, refs: &[Reference], aspect: &str) -> Value {
 pub fn parse_image(reply: &Value) -> Result<Vec<u8>, String> {
     if let Some(reason) = reply["promptFeedback"]["blockReason"].as_str() {
         return Err(format!(
-            "Gemini menolak permintaan gambar ({reason}). Ubah penampilan aktor lalu coba lagi."
+            "Gemini menolak permintaan gambar ({reason}). {REFUSED_HINT}"
         ));
     }
     let candidates = reply["candidates"].as_array().cloned().unwrap_or_default();
@@ -73,7 +81,7 @@ pub fn parse_image(reply: &Value) -> Result<Vec<u8>, String> {
     }
     match candidates.first().and_then(|c| c["finishReason"].as_str()) {
         Some(reason) if reason != "STOP" => Err(format!(
-            "Gemini tidak membuat gambar ({reason}). Ubah penampilan aktor lalu coba lagi."
+            "Gemini tidak membuat gambar ({reason}). {REFUSED_HINT}"
         )),
         _ => Err("Gemini tidak mengirim gambar".to_string()),
     }
@@ -221,6 +229,10 @@ mod tests {
             json!({"candidates": [{"finishReason": "IMAGE_SAFETY", "content": {"parts": []}}]});
         assert!(parse_image(&stopped).unwrap_err().contains("IMAGE_SAFETY"));
         assert!(parse_image(&json!({})).is_err());
+        assert!(is_refusal(&parse_image(&blocked).unwrap_err()));
+        assert!(is_refusal(&parse_image(&stopped).unwrap_err()));
+        assert!(!is_refusal(&explain_status(429, &Value::Null)));
+        assert!(!is_refusal(&explain_status(403, &Value::Null)));
     }
 
     #[test]

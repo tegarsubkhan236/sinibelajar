@@ -63,6 +63,65 @@ pub fn pose_prompt(actor: &Actor, expression: &str) -> String {
     )
 }
 
+const WEB_STYLE: &str = "Modern Japanese TV anime style, clean confident line art, flat cel shading \
+with one shadow tone, vivid but natural colors, high quality like a current broadcast anime.";
+
+const WEB_BACKGROUND: &str = "Background: one flat pure green color (#00FF00) with no shadow, no floor \
+and nothing else; use no green on the character.";
+
+fn looks(actor: &Actor) -> String {
+    let mind = actor.personality.trim();
+    format!(
+        "Character: {name}. Appearance: {look}.{mind}",
+        name = actor.name,
+        look = actor.appearance.replace('\n', " ").trim(),
+        mind = if mind.is_empty() {
+            String::new()
+        } else {
+            format!(" Personality: {mind}.")
+        },
+    )
+}
+
+/// A prompt to paste into a free image website (no picture attached), for one slot of
+/// [`slots`]: the sheet, an expression with the mouth closed, or `<ekspresi>-bicara` with
+/// the mouth open. Each prompt stands alone, because a website does not see the others.
+pub fn web_prompt(actor: &Actor, slot: &str) -> Option<String> {
+    if slot == "sheet" {
+        return Some(format!(
+            "{WEB_STYLE} Character reference sheet. {looks} Show the same character in a front view, a \
+             side view and a back view (full body, standing), plus a row of four head shots (neutral, \
+             happy, surprised, serious). Plain white background, even lighting. {ORIGINAL}",
+            looks = looks(actor),
+        ));
+    }
+    let (expression, open) = match slot.strip_suffix("-bicara") {
+        Some(e) => (e, true),
+        None => (slot, false),
+    };
+    if !EXPRESSIONS.contains(&expression) {
+        return None;
+    }
+    let mouth = if open {
+        "mouth open as if in the middle of saying a word, a natural speaking mouth"
+    } else {
+        "mouth closed"
+    };
+    Some(format!(
+        "{WEB_STYLE} {looks} Waist-up portrait of this one character, body turned a little toward the \
+         viewer's right, looking at someone to the right, {mouth}. Expression: {face}. The whole \
+         character fits inside the picture with some margin on the sides and top. {WEB_BACKGROUND} \
+         {ORIGINAL}",
+        looks = looks(actor),
+        face = expression_words(expression),
+    ))
+}
+
+/// What a free image website should keep out of every picture (its "negative prompt").
+pub const WEB_NEGATIVE: &str = "text, watermark, logo, signature, multiple characters, extra fingers, \
+extra limbs, deformed hands, blurry, low resolution, 3d render, photorealistic, gradient background, \
+shadow on the background, floor, scenery, green clothing, green hair, cropped head";
+
 /// The same picture with the mouth open, so the renderer can make the actor talk.
 pub const MOUTH_PROMPT: &str = "Edit the attached picture: open the character's mouth as if in the middle \
 of saying a word, a natural speaking mouth. Change nothing else at all: same pose, framing, size, position, \
@@ -76,12 +135,55 @@ pub fn pose_files(dir: &Path, expression: &str) -> (PathBuf, PathBuf) {
     )
 }
 
-/// True when every picture the renderer needs is there.
+/// True when every picture the renderer needs is there: a closed mouth per expression.
+/// The open mouth is optional (see [`speaking_picture`]).
 pub fn complete(dir: &Path) -> bool {
-    EXPRESSIONS.iter().all(|e| {
-        let (closed, open) = pose_files(dir, e);
-        closed.is_file() && open.is_file()
-    })
+    missing_poses(dir).is_empty()
+}
+
+/// The expressions that have no picture (closed mouth) yet.
+pub fn missing_poses(dir: &Path) -> Vec<&'static str> {
+    EXPRESSIONS
+        .into_iter()
+        .filter(|e| !pose_files(dir, e).0.is_file())
+        .collect()
+}
+
+/// The expressions that have a picture but no open-mouth picture: the actor's mouth does
+/// not move while it speaks in them.
+pub fn missing_mouths(dir: &Path) -> Vec<&'static str> {
+    EXPRESSIONS
+        .into_iter()
+        .filter(|e| {
+            let (closed, open) = pose_files(dir, e);
+            closed.is_file() && !open.is_file()
+        })
+        .collect()
+}
+
+/// The picture shown while the actor speaks: the open mouth, else the closed one.
+pub fn speaking_picture(dir: &Path, expression: &str) -> PathBuf {
+    let (closed, open) = pose_files(dir, expression);
+    if open.is_file() { open } else { closed }
+}
+
+/// Every picture a user can upload for an actor, in the order the app shows them:
+/// the sheet, then per expression the closed and the open mouth.
+pub fn slots() -> Vec<String> {
+    let mut all = vec!["sheet".to_string()];
+    for e in EXPRESSIONS {
+        all.push(e.to_string());
+        all.push(format!("{e}-bicara"));
+    }
+    all
+}
+
+/// Where an uploaded picture goes, or `None` for a name that is not one of [`slots`].
+pub fn slot_file(dir: &Path, slot: &str) -> Option<PathBuf> {
+    slots()
+        .iter()
+        .any(|s| s == slot)
+        .then(|| dir.join(format!("{slot}.png")))
 }
 
 /// Asks the image model: `(prompt, references, aspect ratio)` to image bytes.
@@ -188,11 +290,21 @@ pub fn remove_background(rgba: &mut [u8], width: usize, height: usize) {
             stack.push(i + width);
         }
     }
-    // Which channel the background leans to (green for #00FF00), for the fringe.
+    // Which channel the background leans to (green for #00FF00), for the fringe. A grey or
+    // white background leans nowhere, so its fringe is left alone (skin would turn odd).
     let lean = (0..3).max_by_key(|&c| bg[c]).unwrap_or(1);
+    let others_bg = (0..3)
+        .filter(|&c| c != lean)
+        .map(|c| bg[c])
+        .max()
+        .unwrap_or(0);
+    let colored = bg[lean] - others_bg > 60;
     for i in 0..width * height {
         if cleared[i] {
             rgba[i * 4 + 3] = 0;
+            continue;
+        }
+        if !colored {
             continue;
         }
         let (x, y) = (i % width, i / width);
@@ -210,8 +322,40 @@ pub fn remove_background(rgba: &mut [u8], width: usize, height: usize) {
     }
 }
 
+/// True when the picture already has a transparent background: most of its border is
+/// see-through. Such a picture is kept as it is.
+pub fn transparent_border(rgba: &[u8], width: usize, height: usize) -> bool {
+    if width == 0 || height == 0 || rgba.len() < width * height * 4 {
+        return false;
+    }
+    let mut border = 0usize;
+    let mut clear = 0usize;
+    let mut look = |x: usize, y: usize| {
+        border += 1;
+        if rgba[(y * width + x) * 4 + 3] < 128 {
+            clear += 1;
+        }
+    };
+    for x in 0..width {
+        look(x, 0);
+        look(x, height - 1);
+    }
+    for y in 0..height {
+        look(0, y);
+        look(width - 1, y);
+    }
+    clear * 2 > border
+}
+
 /// Decodes any picture with ffmpeg, cuts its background and writes a PNG with transparency.
+/// A picture whose background is already transparent is only converted.
 pub fn cut_background(raw: &[u8], out: &Path) -> Result<(), String> {
+    convert_picture(raw, out, true)
+}
+
+/// Decodes any picture with ffmpeg and writes it as a PNG; with `cut`, the plain background
+/// is made transparent first (unless it already is).
+pub fn convert_picture(raw: &[u8], out: &Path, cut: bool) -> Result<(), String> {
     let tmp = out.with_extension("src");
     std::fs::write(&tmp, raw).map_err(|e| format!("Gagal menyimpan gambar: {e}"))?;
     let result = (|| {
@@ -229,12 +373,12 @@ pub fn cut_background(raw: &[u8], out: &Path) -> Result<(), String> {
                 &tmp.to_string_lossy(),
             ],
         )
-        .ok_or("ffprobe tidak bisa membaca gambar dari Gemini")?;
+        .ok_or("Gambar tidak terbaca. Pakai file PNG, JPG atau WEBP.")?;
         let (w, h) = size
             .trim()
             .split_once('x')
             .and_then(|(w, h)| Some((w.parse::<usize>().ok()?, h.parse::<usize>().ok()?)))
-            .ok_or("Ukuran gambar dari Gemini tidak terbaca")?;
+            .ok_or("Ukuran gambar tidak terbaca")?;
         let decoded = crate::process::command("ffmpeg")
             .args(["-v", "error", "-i"])
             .arg(&tmp)
@@ -244,9 +388,11 @@ pub fn cut_background(raw: &[u8], out: &Path) -> Result<(), String> {
             .map_err(|e| format!("Gagal menjalankan ffmpeg: {e}"))?;
         let mut rgba = decoded.stdout;
         if !decoded.status.success() || rgba.len() != w * h * 4 {
-            return Err("ffmpeg gagal membaca gambar dari Gemini".to_string());
+            return Err("ffmpeg gagal membaca gambar".to_string());
         }
-        remove_background(&mut rgba, w, h);
+        if cut && !transparent_border(&rgba, w, h) {
+            remove_background(&mut rgba, w, h);
+        }
         let mut child = crate::process::command("ffmpeg")
             .args([
                 "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s",
@@ -425,6 +571,148 @@ mod tests {
             fringe_green <= 120,
             "the green fringe is toned down, got {fringe_green}"
         );
+    }
+
+    #[test]
+    fn a_white_background_is_cut_without_touching_the_edge_colors() {
+        let (w, h) = (5usize, 5usize);
+        let mut rgba = Vec::new();
+        for _ in 0..w * h {
+            rgba.extend_from_slice(&[250, 250, 250, 255]);
+        }
+        let skin = [230, 180, 150, 255];
+        let i = (2 * w + 2) * 4;
+        rgba[i..i + 4].copy_from_slice(&skin);
+        remove_background(&mut rgba, w, h);
+        assert_eq!(rgba[3], 0);
+        assert_eq!(
+            &rgba[i..i + 4],
+            &skin,
+            "skin next to the cut keeps its color"
+        );
+    }
+
+    #[test]
+    fn a_transparent_border_is_recognised() {
+        let (w, h) = (4usize, 4usize);
+        let mut clear = vec![0u8; w * h * 4];
+        clear[(w + 1) * 4 + 3] = 255;
+        assert!(transparent_border(&clear, w, h));
+        let solid = vec![255u8; w * h * 4];
+        assert!(!transparent_border(&solid, w, h));
+        assert!(!transparent_border(&[], 0, 0));
+    }
+
+    #[test]
+    fn open_mouths_are_optional() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(missing_poses(dir.path()).len(), EXPRESSIONS.len());
+        for e in EXPRESSIONS {
+            std::fs::write(pose_files(dir.path(), e).0, b"x").unwrap();
+        }
+        std::fs::write(pose_files(dir.path(), "senang").1, b"y").unwrap();
+        assert!(complete(dir.path()));
+        assert_eq!(
+            missing_mouths(dir.path()),
+            vec!["biasa", "kaget", "serius", "sedih"]
+        );
+        assert!(speaking_picture(dir.path(), "senang").ends_with("senang-bicara.png"));
+        assert!(speaking_picture(dir.path(), "biasa").ends_with("biasa.png"));
+    }
+
+    #[test]
+    fn web_prompts_stand_alone_for_every_slot() {
+        let a = actor();
+        for slot in slots() {
+            let p = web_prompt(&a, &slot).unwrap();
+            assert!(
+                p.contains("Raka") && p.contains("kacamata bulat, jas lab putih"),
+                "{slot}: {p}"
+            );
+            assert!(p.contains("do not copy"), "{slot}");
+            assert!(
+                !p.contains("attached"),
+                "a website sees no attachment: {slot}"
+            );
+        }
+        assert!(
+            web_prompt(&a, "sheet")
+                .unwrap()
+                .contains("white background")
+        );
+        let closed = web_prompt(&a, "kaget").unwrap();
+        assert!(
+            closed.contains("mouth closed")
+                && closed.contains("surprised")
+                && closed.contains("#00FF00")
+        );
+        assert!(
+            web_prompt(&a, "kaget-bicara")
+                .unwrap()
+                .contains("mouth open")
+        );
+        assert!(web_prompt(&a, "marah").is_none());
+        assert!(WEB_NEGATIVE.contains("watermark"));
+    }
+
+    #[test]
+    fn only_known_slots_take_an_upload() {
+        let dir = Path::new("aktor");
+        assert_eq!(slots().len(), IMAGES_PER_ACTOR);
+        assert_eq!(slot_file(dir, "sheet"), Some(dir.join("sheet.png")));
+        assert_eq!(
+            slot_file(dir, "kaget-bicara"),
+            Some(dir.join("kaget-bicara.png"))
+        );
+        assert_eq!(slot_file(dir, "../rahasia"), None);
+        assert_eq!(slot_file(dir, "marah"), None);
+    }
+
+    #[test]
+    fn a_real_picture_loses_its_green_background() {
+        if crate::process::output_of("ffmpeg", "-version").is_none() {
+            eprintln!("ffmpeg not available; skipping");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.png");
+        let made = crate::process::command("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=0x00FF00:s=40x40",
+            ])
+            .args([
+                "-vf",
+                "drawbox=x=10:y=10:w=20:h=20:color=red:t=fill",
+                "-frames:v",
+                "1",
+            ])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let out = dir.path().join("out.png");
+        cut_background(&std::fs::read(&src).unwrap(), &out).unwrap();
+        let rgba = crate::process::command("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&out)
+            .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+            .output()
+            .unwrap()
+            .stdout;
+        assert_eq!(rgba.len(), 40 * 40 * 4);
+        assert_eq!(rgba[3], 0, "corner is see-through");
+        assert_eq!(rgba[(20 * 40 + 20) * 4 + 3], 255, "the figure stays");
+        // Converting it again keeps it (its border is already transparent).
+        let again = dir.path().join("again.png");
+        cut_background(&std::fs::read(&out).unwrap(), &again).unwrap();
+        assert!(again.is_file());
+        assert!(convert_picture(b"bukan gambar", &dir.path().join("x.png"), true).is_err());
     }
 
     #[test]

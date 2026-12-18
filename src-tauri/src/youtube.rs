@@ -146,7 +146,7 @@ fn classify(request_line: &str, state: &str) -> Callback {
     classify_for(request_line, state, "Google")
 }
 
-/// `who` names the service whose consent page sent the browser back ("Google", "LottieFiles").
+/// `who` names the service whose consent page sent the browser back ("Google").
 fn classify_for(request_line: &str, state: &str, who: &str) -> Callback {
     let target = request_line.split_whitespace().nth(1).unwrap_or("");
     let Ok(url) = url::Url::parse(&format!("http://127.0.0.1{target}")) else {

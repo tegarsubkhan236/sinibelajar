@@ -36,39 +36,10 @@ pub struct Workspace {
     /// Id from the style catalogue; files from before styles existed load as `custom`.
     #[serde(default = "custom_style")]
     pub animation_style: String,
-    /// `remotion` (default) or `lemo`: which engine makes the video step.
-    #[serde(default = "remotion_engine")]
-    pub video_engine: String,
-    /// Lemo style slug; only used when `video_engine` is `lemo`.
-    #[serde(default)]
-    pub lemo_style: String,
     /// The narration is a conversation between actors (each with their own voice) instead of
     /// one narrator. Off for files from before actors existed.
     #[serde(default)]
     pub dialogue: bool,
-}
-
-pub const ENGINE_REMOTION: &str = "remotion";
-pub const ENGINE_LEMO: &str = "lemo";
-
-impl Workspace {
-    /// Only the exact value `lemo` selects the Lemo engine; anything else is Remotion.
-    pub fn uses_lemo(&self) -> bool {
-        self.video_engine == ENGINE_LEMO
-    }
-
-    /// A Lemo film has no voice, so its projects skip the audio and combine steps.
-    pub fn flow(&self) -> crate::pipeline::Flow {
-        if self.uses_lemo() {
-            crate::pipeline::Flow::Voiceless
-        } else {
-            crate::pipeline::Flow::WithVoice
-        }
-    }
-}
-
-fn remotion_engine() -> String {
-    ENGINE_REMOTION.to_string()
 }
 
 fn custom_style() -> String {
@@ -153,19 +124,13 @@ pub struct Project {
     /// Indexes of scenes rendered with the fallback template.
     #[serde(default)]
     pub fallback_scenes: Vec<usize>,
-    /// Ids of the Lottie assets each scene of the last Remotion video placed.
-    #[serde(default)]
-    pub scene_assets: Vec<Vec<String>>,
-    /// What happened with the Lottie assets in the last video step, shown on the step card.
-    #[serde(default)]
-    pub lottie_note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Scene {
     pub title: String,
     /// Everything said in the scene. In a conversation: one "Name: text" line per spoken line,
-    /// so the steps that only read text (caption, Lemo's on-screen text) keep working.
+    /// so the steps that only read text (such as caption) keep working.
     pub narration: String,
     pub visual: String,
     /// The spoken lines of a conversation, in order. Empty for a plain narrator scene.
@@ -290,25 +255,21 @@ mod tests {
     }
 
     #[test]
-    fn workspace_without_engine_fields_loads_as_remotion() {
+    fn files_from_the_lemo_and_lottie_days_still_load() {
+        // A workspace that used the removed Lemo engine is a plain Remotion workspace now.
         let ws: Workspace = serde_json::from_str(
-            r#"{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"16:9","voice_id":""}"#,
+            r#"{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"16:9","voice_id":"","video_engine":"lemo","lemo_style":"whiteboard"}"#,
         )
         .unwrap();
-        assert_eq!(ws.video_engine, ENGINE_REMOTION);
-        assert_eq!(ws.lemo_style, "");
-    }
-
-    #[test]
-    fn only_the_exact_lemo_engine_counts_as_lemo() {
-        let mut ws: Workspace = serde_json::from_str(
-            r#"{"id":"a","name":"n","narration_rules":"","visual_rules":"","language":"Indonesia","aspect":"16:9","voice_id":""}"#,
-        )
+        let saved = serde_json::to_value(&ws).unwrap();
+        assert!(saved.get("video_engine").is_none() && saved.get("lemo_style").is_none());
+        let p: Project = serde_json::from_value(serde_json::json!({
+            "id": "p", "name": "n", "prompt": "",
+            "steps": serde_json::to_value(Steps::default()).unwrap(),
+            "scene_assets": [["aaaaaaaaaaaa"]], "lottie_note": "LottieFiles belum terhubung"
+        }))
         .unwrap();
-        assert!(!ws.uses_lemo());
-        ws.video_engine = ENGINE_LEMO.to_string();
-        assert!(ws.uses_lemo());
-        ws.video_engine = "sesuatu-lain".to_string();
-        assert!(!ws.uses_lemo(), "unknown engines fall back to Remotion");
+        let saved = serde_json::to_value(&p).unwrap();
+        assert!(saved.get("scene_assets").is_none() && saved.get("lottie_note").is_none());
     }
 }

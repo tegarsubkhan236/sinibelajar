@@ -71,8 +71,6 @@ export function Library({ go, job, tick }: { go: Go; job: JobProgress | null; ti
         voice_id: "",
         // Default style for new workspaces; must be an id in the catalogue (src-tauri/src/styles.rs).
         animation_style: "notebook",
-        video_engine: "remotion",
-        lemo_style: "",
         dialogue: false,
       });
       setName("");
@@ -171,7 +169,7 @@ export function Library({ go, job, tick }: { go: Go; job: JobProgress | null; ti
               </thead>
               <tbody>
                 {rows.map((r) => {
-                  const status = projectStatus(r.project, r.running, r.ws.video_engine === "lemo");
+                  const status = projectStatus(r.project, r.running);
                   const open = () => go({ page: "project", ws: r.ws.id, project: r.project.id });
                   return (
                     <tr key={`${r.ws.id}/${r.project.id}`} className="click" onClick={open}>
@@ -191,7 +189,7 @@ export function Library({ go, job, tick }: { go: Go; job: JobProgress | null; ti
                         {r.ws.name}
                       </td>
                       <td>
-                        <PipelineDots cells={pipelineCells(r.project, r.running, r.ws.video_engine === "lemo")} />
+                        <PipelineDots cells={pipelineCells(r.project, r.running)} />
                       </td>
                       <td>
                         <StatusPill tone={status.tone}>{status.label}</StatusPill>

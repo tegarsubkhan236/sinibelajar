@@ -3,13 +3,11 @@ import {
   api,
   errorText,
   type Aspect,
-  type LemoStatus,
   type Project,
   type Workspace,
 } from "../api";
 import type { Go } from "../App";
 import { ActorLibrary } from "../components/ActorLibrary";
-import { LemoPicker } from "../components/LemoPicker";
 import { StylePicker } from "../components/StylePicker";
 import { PipelineDots, StatusPill } from "../components/ui";
 import { pipelineCells, projectStatus, stepsDone, usedSteps } from "../lib/pipeline";
@@ -39,7 +37,6 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
   const [savedNote, setSavedNote] = useState(false);
   const [pickedName, setPickedName] = useState<string | null>(null);
   const [styleIds, setStyleIds] = useState<string[] | null>(null);
-  const [lemo, setLemo] = useState<LemoStatus | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -64,10 +61,6 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
       .listStyles()
       .then((list) => setStyleIds(list.map((s) => s.id)))
       .catch(() => setStyleIds([]));
-  }, []);
-
-  useEffect(() => {
-    api.getLemoStatus().then(setLemo, () => setLemo(null));
   }, []);
 
   const dirty = saved !== null && draft !== null && JSON.stringify(saved) !== JSON.stringify(draft);
@@ -187,58 +180,16 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
               </small>
             </span>
           </label>
-          <fieldset className="engine">
-            <legend>Mesin video</legend>
-            <label className="upload-check">
-              <input
-                type="radio"
-                name="video-engine"
-                checked={draft.video_engine !== "lemo"}
-                onChange={() => set("video_engine", "remotion")}
-              />
-              <span>
-                Cepat (Remotion)
-                <small>Animasi dari kode SVG dan CSS. Murah dan cepat, tetapi gerakannya lebih kaku.</small>
-              </span>
-            </label>
-            <label className="upload-check">
-              <input
-                type="radio"
-                name="video-engine"
-                checked={draft.video_engine === "lemo"}
-                onChange={() => set("video_engine", "lemo")}
-              />
-              <span>
-                Sinematik (Lemo)
-                <small>Animasi sungguhan (canvas, WebGL) dengan gaya film. Lambat dan mahal.</small>
-              </span>
-            </label>
-          </fieldset>
-          {draft.video_engine === "lemo" ? (
-            <>
-              {lemo && !lemo.ready && (
-                <p className="notice" role="status">
-                  Lemo belum siap. Buka Pengaturan (di bagian atas) untuk memasangnya dan memberi izin.
-                </p>
-              )}
-              <LemoPicker selected={draft.lemo_style} onPick={(slug) => set("lemo_style", slug)} />
-            </>
-          ) : (
-            <>
-              <StylePicker selected={draft.animation_style} onPick={pickStyle} />
-              <p className="muted style-note">
-                Berlaku untuk video yang dibuat atau dibuat ulang setelah ini; video yang sudah ada tidak
-                berubah.
-              </p>
-            </>
-          )}
+          <StylePicker selected={draft.animation_style} onPick={pickStyle} />
+          <p className="muted style-note">
+            Berlaku untuk video yang dibuat atau dibuat ulang setelah ini; video yang sudah ada tidak
+            berubah.
+          </p>
           <label className="field">
             <span>
-              {draft.video_engine === "lemo"
-                ? "Catatan arahan visual (opsional)"
-                : styleIds !== null && styleIds.includes(draft.animation_style)
-                  ? "Catatan visual tambahan (opsional)"
-                  : "Aturan visual"}
+              {styleIds !== null && styleIds.includes(draft.animation_style)
+                ? "Catatan visual tambahan (opsional)"
+                : "Aturan visual"}
             </span>
             <textarea
               rows={4}
@@ -334,8 +285,7 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
         <table className="table table-compact">
           <tbody>
             {projects.map((p) => {
-              const voiceless = saved?.video_engine === "lemo";
-              const status = projectStatus(p, null, voiceless);
+              const status = projectStatus(p, null);
               return (
                 <tr key={p.id}>
                   <td className="cell-name">
@@ -346,9 +296,9 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
                     >
                       {p.name}
                     </button>
-                    <PipelineDots cells={pipelineCells(p, null, voiceless)} />
+                    <PipelineDots cells={pipelineCells(p, null)} />
                     <small className="muted">
-                      {stepsDone(p, voiceless)} dari {usedSteps(voiceless).length} langkah selesai
+                      {stepsDone(p)} dari {usedSteps().length} langkah selesai
                     </small>
                   </td>
                   <td className="cell-status">

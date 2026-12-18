@@ -6,16 +6,11 @@ import ts from "typescript";
 
 const ALLOWED_MODULES = new Set(["react", "remotion"]);
 
-// The app's own module for Lottie assets; allowed only when the library offers assets.
-const ASET_MODULE = "./aset";
-const ASET_PROPS = new Set(["id", "style", "loop", "playbackRate", "startFrom"]);
 // The app's own module for actor drawings; allowed only when the scene has actors.
 const AKTOR_MODULE = "./aktor";
 const AKTOR_PROPS = new Set(["id", "ekspresi", "arah", "style"]);
 const EKSPRESI = new Set(["biasa", "senang", "kaget", "serius", "sedih"]);
 const ARAH = new Set(["kiri", "kanan"]);
-const PLAYBACK_MIN = 0.25;
-const PLAYBACK_MAX = 4;
 
 // Remotion exports that load files or run code outside the scene.
 const BLOCKED_REMOTION = new Set([
@@ -125,41 +120,6 @@ function literalAttribute(attr) {
   return null;
 }
 
-/** The number of a JSX attribute written as `{1.5}`, else null. */
-function numberAttribute(attr) {
-  const e = attr.initializer && ts.isJsxExpression(attr.initializer) ? attr.initializer.expression : null;
-  return e && ts.isNumericLiteral(e) ? Number(e.text) : null;
-}
-
-/** Checks one <Aset .../> element; returns problems as [node, text] pairs. */
-function checkAsetElement(node, assetIds) {
-  const problems = [];
-  let id = null;
-  for (const prop of node.attributes.properties) {
-    if (ts.isJsxSpreadAttribute(prop)) {
-      problems.push([prop, `Atribut spread (...) tidak boleh dipakai di <Aset>.`]);
-      continue;
-    }
-    const name = prop.name.getText();
-    if (!ASET_PROPS.has(name)) {
-      problems.push([prop, `Atribut "${name}" tidak dikenal di <Aset>. Yang boleh: ${[...ASET_PROPS].join(", ")}.`]);
-    } else if (name === "id") {
-      id = literalAttribute(prop);
-    } else if (name === "playbackRate") {
-      const n = numberAttribute(prop);
-      if (n === null || n < PLAYBACK_MIN || n > PLAYBACK_MAX) {
-        problems.push([prop, `playbackRate harus angka antara ${PLAYBACK_MIN} dan ${PLAYBACK_MAX}.`]);
-      }
-    }
-  }
-  if (id === null) {
-    problems.push([node, `id aset harus ditulis langsung, misalnya <Aset id="a1b2c3d4e5f6" />.`]);
-  } else if (!assetIds.has(id)) {
-    problems.push([node, `Aset "${id}" tidak ada di pustaka. Pakai id dari daftar aset saja.`]);
-  }
-  return problems;
-}
-
 /** Checks one <Aktor .../> element; returns problems as [node, text] pairs. */
 function checkAktorElement(node, actorIds) {
   const problems = [];
@@ -204,36 +164,11 @@ function importsOnly(node, name) {
   );
 }
 
-function isAsetTag(node) {
-  return (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText() === "Aset";
-}
-
-/** Ids of the assets a scene places with <Aset id="..."/>, in order, each once. */
-export function usedAssetIds(source) {
-  const sf = ts.createSourceFile("Scene.tsx", source, ts.ScriptTarget.ES2020, true, ts.ScriptKind.TSX);
-  const ids = [];
-  const visit = (node) => {
-    if (isAsetTag(node)) {
-      for (const prop of node.attributes.properties) {
-        if (ts.isJsxAttribute(prop) && prop.name.getText() === "id") {
-          const id = literalAttribute(prop);
-          if (id !== null && !ids.includes(id)) ids.push(id);
-        }
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return ids;
-}
-
 /**
  * Returns a list of problems in Indonesian; an empty list means the scene may be bundled.
- * `assetIds` are the Lottie assets the scene may place with `<Aset id="..."/>` from "./aset".
  * `actorIds` are the actors it may place with `<Aktor id="..."/>` from "./aktor".
  */
-export function validateScene(source, { assetIds = [], actorIds = [] } = {}) {
-  const assets = new Set(assetIds);
+export function validateScene(source, { actorIds = [] } = {}) {
   const actors = new Set(actorIds);
   const transpiled = ts.transpileModule(source, {
     fileName: "Scene.tsx",
@@ -269,14 +204,6 @@ export function validateScene(source, { assetIds = [], actorIds = [] } = {}) {
     switch (node.kind) {
       case ts.SyntaxKind.ImportDeclaration: {
         const module = node.moduleSpecifier.text;
-        if (module === ASET_MODULE) {
-          if (assets.size === 0) {
-            report(node, `Impor dari "${ASET_MODULE}" tidak boleh karena pustaka aset kosong.`);
-          } else if (!importsOnly(node, "Aset")) {
-            report(node, `Dari "${ASET_MODULE}" hanya boleh: import { Aset } from "${ASET_MODULE}";`);
-          }
-          return;
-        }
         if (module === AKTOR_MODULE) {
           if (actors.size === 0) {
             report(node, `Impor dari "${AKTOR_MODULE}" tidak boleh karena adegan ini tidak punya aktor.`);
@@ -286,8 +213,7 @@ export function validateScene(source, { assetIds = [], actorIds = [] } = {}) {
           return;
         }
         if (!ALLOWED_MODULES.has(module)) {
-          const extra = [assets.size > 0 ? ASET_MODULE : null, actors.size > 0 ? AKTOR_MODULE : null].filter(Boolean);
-          const allowed = extra.length > 0 ? `react, remotion, dan ${extra.join(", ")}` : "react dan remotion";
+          const allowed = actors.size > 0 ? `react, remotion, dan ${AKTOR_MODULE}` : "react dan remotion";
           report(node, `Impor dari "${module}" tidak boleh. Hanya ${allowed}.`);
         } else if (module === "remotion" && node.importClause?.namedBindings) {
           const bindings = node.importClause.namedBindings;
@@ -335,7 +261,6 @@ export function validateScene(source, { assetIds = [], actorIds = [] } = {}) {
       case ts.SyntaxKind.JsxSelfClosingElement: {
         const tag = node.tagName.getText(sf);
         if (BLOCKED_TAGS.has(tag)) report(node, `Elemen <${tag}> tidak boleh dipakai.`);
-        if (tag === "Aset") for (const [n, text] of checkAsetElement(node, assets)) report(n, text);
         if (tag === "Aktor" && actors.size > 0) {
           for (const [n, text] of checkAktorElement(node, actors)) report(n, text);
         }

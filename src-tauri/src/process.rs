@@ -152,12 +152,8 @@ pub struct ToolStatus {
     pub hint: String,
 }
 
-/// stdout and stderr (trimmed) of `program arg`, or `None` when it cannot be started.
+/// stdout and stderr (trimmed) of `program args`, or `None` when it cannot be started.
 /// The exit code does not matter: some tools print their version and exit non-zero.
-pub fn output_of(program: &str, arg: &str) -> Option<String> {
-    output_of_args(program, &[arg])
-}
-
 pub fn output_of_args(program: &str, args: &[&str]) -> Option<String> {
     let out = command(program)
         .args(args)

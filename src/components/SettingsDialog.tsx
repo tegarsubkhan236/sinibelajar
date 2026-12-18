@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, type Settings, type ToolStatus, type YoutubeStatus } from "../api";
 
-import { LemoSetup } from "./LemoSetup";
-
 const TTS_MODELS = ["s3-pro", "s3-pro-free", "s2.1-pro", "s2.1-pro-free"];
 
 const TOOL_LABELS: Record<string, string> = {
@@ -30,25 +28,6 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
   const [ytSecret, setYtSecret] = useState("");
   const [ytBusy, setYtBusy] = useState<"save" | "connect" | "disconnect" | null>(null);
   const [ytError, setYtError] = useState<string | null>(null);
-  const [lf, setLf] = useState<boolean | null>(null);
-  const [lfBusy, setLfBusy] = useState<"connect" | "disconnect" | null>(null);
-  const [lfError, setLfError] = useState<string | null>(null);
-
-  useEffect(() => {
-    api.lottiefilesStatus().then((s) => setLf(s.connected), () => setLf(false));
-  }, []);
-
-  async function lfRun(kind: "connect" | "disconnect", action: () => Promise<{ connected: boolean }>) {
-    setLfBusy(kind);
-    setLfError(null);
-    try {
-      setLf((await action()).connected);
-    } catch (e) {
-      setLfError(typeof e === "string" ? e : String(e));
-    } finally {
-      setLfBusy(null);
-    }
-  }
 
   useEffect(() => {
     const dialog = ref.current;
@@ -95,8 +74,6 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
         settings.claude_model,
         settings.learn_from_channel,
         settings.claude_reads_skills,
-        settings.lemo_budget_usd,
-        settings.lemo_consent,
         fishKey.trim() || null,
       );
       onClose();
@@ -266,52 +243,6 @@ export function SettingsDialog({ open, tools, onClose }: Props) {
               {ytError}
             </p>
           )}
-
-          <h3 className="dialog-sub">LottieFiles</h3>
-          <p className="muted">
-            Dengan akun LottieFiles, aplikasi mencari animasi gratis sendiri untuk setiap adegan dan
-            menyimpannya di Pustaka aset. Login di browser; kata sandi tidak disimpan di aplikasi ini.
-          </p>
-          <div className="yt-actions">
-            {lf ? (
-              <>
-                <span>Terhubung.</span>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={lfBusy !== null}
-                  onClick={() => void lfRun("disconnect", () => api.disconnectLottiefiles())}
-                >
-                  Putuskan
-                </button>
-              </>
-            ) : lfBusy === "connect" ? (
-              <>
-                <span className="muted" role="status">
-                  Selesaikan login di browser…
-                </span>
-                <button type="button" className="btn" onClick={() => void api.cancelJob()}>
-                  Batal
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={lfBusy !== null}
-                onClick={() => void lfRun("connect", () => api.connectLottiefiles())}
-              >
-                Hubungkan LottieFiles
-              </button>
-            )}
-          </div>
-          {lfError && (
-            <p className="step-error" role="alert">
-              {lfError}
-            </p>
-          )}
-
-          <LemoSetup settings={settings} onChange={setSettings} />
 
           <h3 className="dialog-sub">Alat yang dibutuhkan</h3>
           <ul className="tools">

@@ -2,8 +2,7 @@
 // directly, and a value import would pull in Tauri.
 import type { ChannelRow, Project, Step } from "../api";
 
-/** `skip`: a step the project does not use (audio and combine in a voiceless Lemo film). */
-export type Cell = "done" | "run" | "stale" | "empty" | "skip";
+export type Cell = "done" | "run" | "stale" | "empty";
 export type Tone = "run" | "fail" | "warn" | "ok" | "idle" | "done";
 export interface ProjectStatus {
   label: string;
@@ -13,30 +12,27 @@ export interface ProjectStatus {
 
 const ORDER: Step[] = ["narration", "cast", "audio", "video", "combine", "caption", "upload"];
 
-/** The steps a project goes through. A Lemo film has no voice: no audio and no combine step. */
-export function usedSteps(voiceless = false): Step[] {
-  return voiceless ? ORDER.filter((s) => s !== "audio" && s !== "combine") : ORDER;
+/** The steps a project goes through, in order. */
+export function usedSteps(): Step[] {
+  return ORDER;
 }
 
-export function stepsDone(p: Project, voiceless = false): number {
-  return usedSteps(voiceless).filter((s) => p.steps[s].status === "done").length;
+export function stepsDone(p: Project): number {
+  return ORDER.filter((s) => p.steps[s].status === "done").length;
 }
 
-export function pipelineCells(p: Project, running: Step | null, voiceless = false): Cell[] {
-  const used = usedSteps(voiceless);
+export function pipelineCells(p: Project, running: Step | null): Cell[] {
   return ORDER.map((s) => {
     if (running === s) return "run";
-    if (!used.includes(s)) return "skip";
     const status = p.steps[s].status;
     return status === "done" ? "done" : status === "stale" ? "stale" : "empty";
   });
 }
 
-export function projectStatus(p: Project, running: Step | null, voiceless = false): ProjectStatus {
-  const used = usedSteps(voiceless);
+export function projectStatus(p: Project, running: Step | null): ProjectStatus {
   if (running !== null) return { label: "Berjalan", tone: "run", rank: 0 };
-  if (used.some((s) => p.steps[s].error)) return { label: "Gagal", tone: "fail", rank: 1 };
-  if (used.some((s) => p.steps[s].status === "stale")) {
+  if (ORDER.some((s) => p.steps[s].error)) return { label: "Gagal", tone: "fail", rank: 1 };
+  if (ORDER.some((s) => p.steps[s].status === "stale")) {
     return { label: "Perlu dibuat ulang", tone: "warn", rank: 2 };
   }
   if (p.steps.upload.status === "done") return { label: "Terunggah", tone: "done", rank: 5 };
@@ -45,9 +41,9 @@ export function projectStatus(p: Project, running: Step | null, voiceless = fals
 }
 
 export function sortByAttention<
-  T extends { project: Project; running: Step | null; name: string; ws?: { video_engine?: string } },
+  T extends { project: Project; running: Step | null; name: string },
 >(rows: T[]): T[] {
-  const rank = (r: T) => projectStatus(r.project, r.running, r.ws?.video_engine === "lemo").rank;
+  const rank = (r: T) => projectStatus(r.project, r.running).rank;
   return [...rows].sort(
     (a, b) =>
       rank(a) - rank(b) ||
@@ -63,9 +59,9 @@ export function channelTotals(rows: ChannelRow[]): { uploaded: number; views: nu
   };
 }
 
-export function initialStep(p: Project, running: Step | null, voiceless = false): Step {
+export function initialStep(p: Project, running: Step | null): Step {
   if (running !== null) return running;
-  return usedSteps(voiceless).find((s) => p.steps[s].status !== "done") ?? "upload";
+  return ORDER.find((s) => p.steps[s].status !== "done") ?? "upload";
 }
 
 export const STEP_TITLES: Record<Step, string> = {
@@ -80,15 +76,12 @@ export const STEP_TITLES: Record<Step, string> = {
 
 /**
  * Which mp4 the preview plays. The combined video only counts while the combine step is done:
- * after the video is made again `final.mp4` is the old cut. A voiceless film's video step
- * writes `final.mp4` itself, so there it counts while the video step is done.
+ * after the video is made again `final.mp4` is the old cut.
  */
 export function previewFile(
   p: Project,
   versions: { final: number | null; video: number | null },
-  voiceless = false,
 ): "final" | "video" | null {
-  if (voiceless && p.steps.video.status === "done" && versions.final !== null) return "final";
   if (p.steps.combine.status === "done" && versions.final !== null) return "final";
   if (versions.video !== null) return "video";
   return versions.final !== null ? "final" : null;

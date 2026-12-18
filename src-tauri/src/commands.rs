@@ -36,17 +36,13 @@ pub struct ProjectView {
     pub thumbnail_version: Option<u64>,
     /// Uploading again would update the video on YouTube instead of adding a new one.
     pub upload_updates: bool,
-    /// The scenes were written before Lottie, so the next video step rewrites them all.
-    pub scenes_before_lottie: bool,
+    /// The scenes are so old that the next video step rewrites them all.
+    pub scenes_rewrite_all: bool,
     pub caption: Option<CaptionFile>,
     /// The user's choices for the next upload (private unless they chose otherwise).
     pub upload_options: UploadOptions,
     /// The last video uploaded to YouTube, if any.
     pub youtube_video: Option<Uploaded>,
-    /// `remotion` or `lemo`: which engine the video step uses for this workspace.
-    pub video_engine: String,
-    /// The last Lemo run of this project (also a failed one), if any.
-    pub lemo_run: Option<crate::lemo_run::RunRecord>,
     /// Which actor plays each speaker of a conversation, and notes from the actor step.
     pub cast: crate::cast::CastFile,
 }
@@ -130,8 +126,6 @@ pub struct SettingsView {
     pub claude_model: String,
     pub learn_from_channel: bool,
     pub claude_reads_skills: bool,
-    pub lemo_budget_usd: f64,
-    pub lemo_consent: bool,
     pub has_fish_key: bool,
 }
 
@@ -175,12 +169,10 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
         final_version: file_version(&dir.join(combine::FINAL_FILE)),
         thumbnail_version: file_version(&crate::thumbnail::path(&dir)),
         upload_updates: upload::update_target(&dir).is_some(),
-        scenes_before_lottie: scenes::written_before_lottie(&dir),
+        scenes_rewrite_all: scenes::rewrites_all_scenes(&dir),
         caption: Store::read_json::<CaptionFile>(&dir.join(caption::FILE)).ok(),
         upload_options: upload::load_options_or_default(&dir),
         youtube_video: upload::load_result(&dir),
-        video_engine: store.load_workspace(ws)?.video_engine,
-        lemo_run: crate::lemo_run::read_record(&dir),
         cast: crate::cast::load(&dir),
     })
 }
@@ -194,11 +186,7 @@ pub fn begin_step(
     prompt: Option<String>,
 ) -> Result<(), String> {
     let mut project = store.load_project(ws, id)?;
-    let flow = store.load_workspace(ws)?.flow();
-    if !flow.uses(step) {
-        return Err("Mesin Lemo membuat video tanpa suara, jadi langkah ini tidak dipakai.".to_string());
-    }
-    if !pipeline::can_run_for(&project.steps, step, flow) {
+    if !pipeline::can_run(&project.steps, step) {
         return Err("Selesaikan langkah sebelumnya dulu".to_string());
     }
     if let (Step::Narration, Some(text)) = (step, prompt) {
@@ -481,53 +469,6 @@ pub fn get_project(
     project_view(&state.store, &workspace, &project)
 }
 
-/// The app's data folder (where `settings.json` and the Lottie library live).
-fn app_dir(state: &AppState) -> PathBuf {
-    state
-        .settings_path
-        .parent()
-        .map(PathBuf::from)
-        .unwrap_or_default()
-}
-
-/// The video step: the Lemo engine for Lemo workspaces, the Remotion scenes for the rest.
-fn run_video_step(
-    state: &AppState,
-    ws: &str,
-    id: &str,
-    ctx: &JobCtx,
-    model: Option<&str>,
-    settings: &Settings,
-) -> Result<(), String> {
-    let workspace = state.store.load_workspace(ws)?;
-    if !workspace.uses_lemo() {
-        return scenes::run(
-            &state.store,
-            ws,
-            id,
-            ctx,
-            &state.renderer_dir,
-            model,
-            settings.claude_reads_skills,
-            &state.settings_path.with_file_name("skillpack"),
-            &app_dir(state),
-            crate::lottiefiles::open_session(&app_dir(state)),
-        );
-    }
-    let home = crate::lemo::home(&state.settings_path);
-    crate::lemo::check_ready(settings, &workspace, &crate::lemo::status(&home))?;
-    crate::lemo::run_video(
-        &state.store,
-        ws,
-        id,
-        ctx,
-        settings,
-        model,
-        &home,
-        crate::lemo_run::run,
-    )
-}
-
 /// Starts a step in the background. Progress and the outcome arrive as the
 /// `job-progress` and `job-finished` events.
 #[tauri::command]
@@ -599,7 +540,16 @@ pub fn run_step(
                 &ctx,
                 &settings.tts_model,
             ),
-            Step::Video => run_video_step(&state, &workspace, &project, &ctx, model, &settings),
+            Step::Video => scenes::run(
+                &state.store,
+                &workspace,
+                &project,
+                &ctx,
+                &state.renderer_dir,
+                model,
+                settings.claude_reads_skills,
+                &state.settings_path.with_file_name("skillpack"),
+            ),
             Step::Combine => combine::run(&state.store, &workspace, &project, &ctx),
             Step::Caption => caption::run(
                 &state.store,
@@ -648,8 +598,6 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsView {
         claude_model: s.claude_model,
         learn_from_channel: s.learn_from_channel,
         claude_reads_skills: s.claude_reads_skills,
-        lemo_budget_usd: s.lemo_budget_usd,
-        lemo_consent: s.lemo_consent,
         has_fish_key: secrets::get_fish_key()
             .map(|k| k.is_some())
             .unwrap_or(false),
@@ -665,8 +613,6 @@ pub fn save_settings(
     claude_model: String,
     learn_from_channel: bool,
     claude_reads_skills: bool,
-    lemo_budget_usd: f64,
-    lemo_consent: bool,
     fish_key: Option<String>,
 ) -> Result<(), String> {
     let new = Settings {
@@ -674,8 +620,6 @@ pub fn save_settings(
         claude_model,
         learn_from_channel,
         claude_reads_skills,
-        lemo_budget_usd,
-        lemo_consent,
     }
     .normalized();
     settings::save(&state.settings_path, &new)?;
@@ -690,61 +634,6 @@ pub struct StyleInfo {
     pub id: String,
     pub name: String,
     pub summary: String,
-}
-
-/// Can this computer run Lemo mode? Runs several short probes, so it stays off the main thread.
-#[tauri::command(async)]
-pub fn get_lemo_status(state: State<'_, AppState>) -> crate::lemo::LemoStatus {
-    crate::lemo::status(&crate::lemo::home(&state.settings_path))
-}
-
-#[tauri::command(async)]
-pub fn list_lemo_styles(state: State<'_, AppState>) -> Result<Vec<crate::lemo::LemoStyle>, String> {
-    crate::lemo::list_styles(&crate::lemo::home(&state.settings_path))
-}
-
-#[derive(Clone, Serialize)]
-struct LemoInstallProgress {
-    value: f32,
-    message: String,
-}
-
-#[derive(Clone, Serialize)]
-struct LemoInstallFinished {
-    error: Option<String>,
-}
-
-/// Downloads and sets up the pinned Lemo library. Takes the single job slot, so Cancel stops
-/// it; progress arrives as `lemo-install-progress` and the end as `lemo-install-finished`.
-#[tauri::command]
-pub fn install_lemo(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let cancel = state.jobs.start()?;
-    let handle = app.clone();
-    std::thread::spawn(move || {
-        let state = handle.state::<AppState>();
-        let progress_handle = handle.clone();
-        let ctx = JobCtx {
-            cancel,
-            progress: Box::new(move |value, message| {
-                let _ = progress_handle.emit(
-                    "lemo-install-progress",
-                    LemoInstallProgress {
-                        value,
-                        message: message.to_string(),
-                    },
-                );
-            }),
-        };
-        let result = crate::lemo::install(&crate::lemo::home(&state.settings_path), &ctx);
-        state.jobs.finish();
-        let _ = handle.emit(
-            "lemo-install-finished",
-            LemoInstallFinished {
-                error: result.err(),
-            },
-        );
-    });
-    Ok(())
 }
 
 #[tauri::command]
@@ -874,148 +763,6 @@ pub async fn disconnect_youtube(state: State<'_, AppState>) -> Result<YoutubeSta
     youtube_status(&path)
 }
 
-// ---- Lottie assets ----
-
-#[derive(Debug, Serialize)]
-pub struct LottiefilesStatus {
-    pub connected: bool,
-}
-
-/// Opens the LottieFiles login in the browser and waits for it, like the YouTube login.
-#[tauri::command]
-pub async fn connect_lottiefiles(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<LottiefilesStatus, String> {
-    let cancel = state.jobs.start()?;
-    let dir = app_dir(&state);
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let linked = crate::lottiefiles::connect(
-            &crate::lottiefiles::Endpoints::default(),
-            &cancel,
-            crate::lottiefiles::LOGIN_TIMEOUT,
-            |url| {
-                app.opener()
-                    .open_url(url, None::<&str>)
-                    .map_err(|e| format!("Gagal membuka browser: {e}"))
-            },
-        )?;
-        secrets::set_lottiefiles_refresh_token(&linked.refresh_token)?;
-        crate::lottiefiles::save_state(&dir, &linked.state)?;
-        Ok(LottiefilesStatus { connected: true })
-    })
-    .await
-    .map_err(|e| e.to_string())
-    .and_then(|r| r);
-    state.jobs.finish();
-    result
-}
-
-/// Forgets the LottieFiles login here. Assets already in the library stay.
-#[tauri::command]
-pub fn disconnect_lottiefiles(state: State<'_, AppState>) -> Result<LottiefilesStatus, String> {
-    secrets::clear_lottiefiles_refresh_token()?;
-    crate::lottiefiles::forget_state(&app_dir(&state));
-    Ok(LottiefilesStatus { connected: false })
-}
-
-#[tauri::command]
-pub fn lottiefiles_status(state: State<'_, AppState>) -> LottiefilesStatus {
-    LottiefilesStatus { connected: crate::lottiefiles::is_connected(&app_dir(&state)) }
-}
-
-/// Searches LottieFiles' free animations. Results already in the library are marked.
-#[derive(Debug, Serialize)]
-pub struct LottieHit {
-    #[serde(flatten)]
-    pub hit: crate::lottie_auto::Hit,
-    pub in_library: Option<String>,
-}
-
-#[tauri::command]
-pub async fn search_lottie(state: State<'_, AppState>, query: String) -> Result<Vec<LottieHit>, String> {
-    let dir = app_dir(&state);
-    tauri::async_runtime::spawn_blocking(move || {
-        let query = query.trim().to_string();
-        if query.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut source = crate::lottiefiles::open_session(&dir)?;
-        let library = crate::lottie::Library::open(&dir);
-        Ok(source
-            .search(&query, 24)?
-            .into_iter()
-            .map(|hit| LottieHit {
-                in_library: library.find_by_source_id(&hit.source_id).map(|a| a.id),
-                hit,
-            })
-            .collect())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn add_lottie_from_search(
-    state: State<'_, AppState>,
-    hit: crate::lottie_auto::Hit,
-) -> Result<crate::lottie::Asset, String> {
-    let dir = app_dir(&state);
-    tauri::async_runtime::spawn_blocking(move || {
-        let library = crate::lottie::Library::open(&dir);
-        if let Some(a) = library.find_by_source_id(&hit.source_id) {
-            return Ok(a);
-        }
-        let bytes = crate::lottiefiles::download(&crate::lottiefiles::Endpoints::default(), &hit)?;
-        library
-            .add(&bytes, crate::lottie_auto::meta_for_hit(&hit, Vec::new()))
-            .map(|(a, _)| a)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub fn list_lottie_assets(state: State<'_, AppState>) -> Result<Vec<crate::lottie::Asset>, String> {
-    crate::lottie::Library::open(&app_dir(&state)).list()
-}
-
-/// Adds a Lottie JSON file the user picked; `text` is its contents.
-#[tauri::command]
-pub fn import_lottie_asset(
-    state: State<'_, AppState>,
-    text: String,
-    meta: crate::lottie::NewAsset,
-) -> Result<crate::lottie::Asset, String> {
-    let meta = crate::lottie::NewAsset { source: "file".to_string(), source_id: None, ..meta };
-    crate::lottie::Library::open(&app_dir(&state))
-        .add(text.as_bytes(), meta)
-        .map(|(a, _)| a)
-}
-
-#[tauri::command]
-pub fn update_lottie_asset(
-    state: State<'_, AppState>,
-    id: String,
-    edit: crate::lottie::AssetEdit,
-) -> Result<crate::lottie::Asset, String> {
-    crate::lottie::Library::open(&app_dir(&state)).update(&id, edit)
-}
-
-/// Removes an asset. A video that used it rewrites those scenes next time.
-#[tauri::command]
-pub fn remove_lottie_asset(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    crate::lottie::Library::open(&app_dir(&state)).remove(&id)
-}
-
-/// The asset's Lottie JSON, for the preview player.
-#[tauri::command]
-pub fn preview_lottie_asset(state: State<'_, AppState>, id: String) -> Result<String, String> {
-    let library = crate::lottie::Library::open(&app_dir(&state));
-    library.get(&id).ok_or("Aset tidak ditemukan.".to_string())?;
-    std::fs::read_to_string(library.file(&id)).map_err(|e| format!("Gagal membaca aset: {e}"))
-}
-
 #[tauri::command]
 pub fn check_tools(state: State<'_, AppState>) -> Vec<ToolStatus> {
     process::check_tools(&state.renderer_dir)
@@ -1040,8 +787,6 @@ mod tests {
                 aspect: Aspect::Landscape,
                 voice_id: String::new(),
                 animation_style: "custom".to_string(),
-                video_engine: "remotion".to_string(),
-                lemo_style: String::new(),
                 dialogue: false,
             })
             .unwrap();
@@ -1054,25 +799,6 @@ mod tests {
         let (_dir, store, ws, id) = setup();
         let err = begin_step(&store, &ws, &id, Step::Audio, None).unwrap_err();
         assert!(err.contains("langkah sebelumnya"), "got {err:?}");
-    }
-
-    #[test]
-    fn a_lemo_project_skips_audio_and_combine() {
-        let (_dir, store, ws, id) = setup();
-        let mut w = store.load_workspace(&ws).unwrap();
-        w.video_engine = "lemo".to_string();
-        store.save_workspace(w).unwrap();
-        let mut p = store.load_project(&ws, &id).unwrap();
-        p.steps.narration.status = StepStatus::Done;
-        p.steps.cast.status = StepStatus::Done;
-        store.save_project(&ws, &p).unwrap();
-        let err = begin_step(&store, &ws, &id, Step::Audio, None).unwrap_err();
-        assert!(err.contains("tanpa suara"), "got {err:?}");
-        begin_step(&store, &ws, &id, Step::Video, None).unwrap();
-        let p = finish_step(&store, &ws, &id, Step::Video, Ok(())).unwrap();
-        assert!(begin_step(&store, &ws, &id, Step::Combine, None).unwrap_err().contains("tanpa suara"));
-        begin_step(&store, &ws, &id, Step::Caption, None).unwrap();
-        assert_eq!(p.steps.audio.status, StepStatus::Empty);
     }
 
     #[test]
@@ -1150,34 +876,6 @@ mod tests {
         let view = project_view(&store, &ws, &id).unwrap();
         assert!(view.video_version.is_some_and(|v| v > 0));
     }
-
-    #[test]
-    fn project_view_carries_engine_and_last_lemo_run() {
-        let (_d, store, ws, id) = setup();
-        let view = project_view(&store, &ws, &id).unwrap();
-        assert_eq!(view.video_engine, "remotion");
-        assert!(view.lemo_run.is_none());
-
-        let mut w = store.load_workspace(&ws).unwrap();
-        w.video_engine = "lemo".to_string();
-        store.save_workspace(w).unwrap();
-        let dir = store.project_dir(&ws, &id).unwrap();
-        let record = crate::lemo_run::RunRecord {
-            style: "whiteboard".to_string(),
-            commit: "abc".to_string(),
-            started_at: 1,
-            seconds: 790,
-            cost_usd: 2.26,
-            turns: 61,
-            ok: true,
-            error: None,
-            cost_known: true,
-        };
-        crate::lemo_run::write_record(&dir, &record).unwrap();
-        let view = project_view(&store, &ws, &id).unwrap();
-        assert_eq!(view.video_engine, "lemo");
-        assert_eq!(view.lemo_run, Some(record));
-    }
 }
 
 fn stats_cache_path(state: &AppState) -> PathBuf {
@@ -1240,5 +938,5 @@ pub fn export_package(
     project: String,
 ) -> Result<String, String> {
     refresh_thumbnail(&state, &workspace, &project);
-    crate::export::run(&state.store, &workspace, &project, &crate::lottie::Library::open(&app_dir(&state))).map(|p| p.to_string_lossy().into_owned())
+    crate::export::run(&state.store, &workspace, &project).map(|p| p.to_string_lossy().into_owned())
 }

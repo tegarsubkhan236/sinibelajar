@@ -129,29 +129,8 @@ test("durasi m:ss membulatkan total dulu", () => {
   assert.equal(formatDuration(5.2), "0:05");
 });
 
-test("tanpa suara (Lemo): suara dan gabung dilewati", () => {
-  // narasi, aktor, suara, video, gabung, caption, unggah
-  const p = proj(["done", "done", "empty", "done", "empty", "done", "done"]);
-  assert.deepEqual(pipelineCells(p, null, true), ["done", "done", "skip", "done", "skip", "done", "done"]);
-  assert.equal(stepsDone(p, true), 5);
-  assert.equal(projectStatus(p, null, true).label, "Terunggah");
-  assert.equal(projectStatus(p, null).label, "Terunggah", "unggah selesai berarti terunggah");
-  assert.equal(initialStep(proj(["done", "done"]), null, true), "video");
-  assert.deepEqual(usedSteps(true), ["narration", "cast", "video", "caption", "upload"]);
-  // Suara lama yang usang tidak membuat project Lemo "perlu dibuat ulang".
-  const old = proj(["done", "done", "stale", "done", "stale", "done"]);
-  assert.equal(projectStatus(old, null, true).label, "Siap diunggah");
-});
-
-test("pratinjau tanpa suara memakai video akhir dari langkah video", () => {
-  const p = proj(["done", "done", "empty", "done", "empty"]);
-  assert.equal(previewFile(p, { final: 2, video: 1 }, true), "final");
-  assert.equal(previewFile(p, { final: 2, video: 1 }), "video");
-});
-
 test("langkah aktor ada tepat setelah narasi", () => {
   assert.deepEqual(usedSteps().slice(0, 3), ["narration", "cast", "audio"]);
   const p = proj(["done", "empty"]);
   assert.equal(initialStep(p, null), "cast");
-  assert.equal(initialStep(p, null, true), "cast");
 });

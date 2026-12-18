@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { usedAssetIds, validateScene } from "./validate.mjs";
+import { usedAssetIds, validateActor, validateScene } from "./validate.mjs";
 
 const GOOD = `
 import React from "react";
@@ -154,4 +154,56 @@ test("usedAssetIds lists the ids a scene places, once each", () => {
   const src = asetScene(`<Aset id="${ID}" /><Aset id="${ID}" /><Aset id="000000000000" />`);
   assert.deepEqual(usedAssetIds(src), [ID, "000000000000"]);
   assert.deepEqual(usedAssetIds(GOOD), []);
+});
+
+// --- Actors through ./aktor ---
+
+const AKTOR_OPTS = { actorIds: ["raka", "sari-2"] };
+const aktorScene = (jsx, imports = `import { Aktor } from "./aktor";`) =>
+  `import React from "react";\nimport { AbsoluteFill } from "remotion";\n${imports}\n` +
+  `export default function Scene() {\n  return <AbsoluteFill>${jsx}</AbsoluteFill>;\n}\n`;
+
+test("aktor with a known id and allowed props passes", () => {
+  const src = aktorScene(
+    `<Aktor id="raka" ekspresi="senang" arah="kiri" style={{ position: "absolute", left: 40, width: 300, height: 500 }} />` +
+      `<Aktor id={"sari-2"} />`,
+  );
+  assert.deepEqual(validateScene(src, AKTOR_OPTS), []);
+});
+
+test("aktor needs a known, literal id", () => {
+  assertRejectedWith(aktorScene(`<Aktor id="budi" />`), AKTOR_OPTS, /Aktor "budi" tidak ada/);
+  assertRejectedWith(aktorScene(`<Aktor id={who} />`), AKTOR_OPTS, /id aktor harus ditulis langsung/);
+});
+
+test("aktor props are limited; the mouth is not set by the scene", () => {
+  assertRejectedWith(aktorScene(`<Aktor id="raka" bicara />`), AKTOR_OPTS, /"bicara"/);
+  assertRejectedWith(aktorScene(`<Aktor id="raka" ekspresi="marah" />`), AKTOR_OPTS, /ekspresi/);
+  assertRejectedWith(aktorScene(`<Aktor id="raka" arah="atas" />`), AKTOR_OPTS, /arah/);
+  assertRejectedWith(aktorScene(`<Aktor {...p} id="raka" />`), AKTOR_OPTS, /spread/);
+});
+
+test("./aktor needs actors and only the named Aktor import", () => {
+  assertRejectedWith(aktorScene(`<Aktor id="raka" />`), {}, /tidak punya aktor/);
+  assertRejectedWith(aktorScene("", `import Aktor from "./aktor";`), AKTOR_OPTS, /\{ Aktor \}/);
+  assertRejectedWith(aktorScene("", `import { Aktor as A } from "./aktor";`), AKTOR_OPTS, /\{ Aktor \}/);
+});
+
+test("scenes with assets and actors may use both modules", () => {
+  const src = aktorScene(
+    `<Aset id="${ID}" /><Aktor id="raka" />`,
+    `import { Aset } from "./aset";\nimport { Aktor } from "./aktor";`,
+  );
+  assert.deepEqual(validateScene(src, { ...OPTS, ...AKTOR_OPTS }), []);
+});
+
+test("an actor drawing follows the scene rules and cannot use the app modules", () => {
+  const drawing =
+    `import React from "react";\nimport { useCurrentFrame } from "remotion";\n` +
+    `export default function Aktor(props: { bicara?: boolean }) {\n  const f = useCurrentFrame();\n` +
+    `  return <svg width="100%" height="100%" viewBox="0 0 100 200"><ellipse cx="50" cy="60" rx="10" ry={props.bicara ? 2 + (f % 6) : 1} /></svg>;\n}\n`;
+  assert.deepEqual(validateActor(drawing), []);
+  assert.ok(validateActor(drawing.replace("export default ", "")).some((e) => /export default function Aktor/.test(e)));
+  assert.ok(validateActor(`import { Aktor } from "./aktor";\n${drawing}`).some((e) => /tidak punya aktor/.test(e)));
+  assert.ok(validateActor(drawing.replace("<ellipse", "<image href=\"x\" /><ellipse")).some((e) => /<image>/.test(e)));
 });

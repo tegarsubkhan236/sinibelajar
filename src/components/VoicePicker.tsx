@@ -11,10 +11,12 @@ interface Props {
   /** The voice currently set in the workspace form. */
   selected: string;
   onPick: (voice: Voice) => void;
+  /** Replaces the default explanation, for example when picking the voice of one actor. */
+  lead?: string;
 }
 
 /** Browses the public Fish Audio voice library; each voice has a sample to listen to. */
-export function VoicePicker({ selected, onPick }: Props) {
+export function VoicePicker({ selected, onPick, lead }: Props) {
   const [query, setQuery] = useState("");
   const [language, setLanguage] = useState("id");
   /** What the visible list was fetched with; the pager uses this, not the live input text. */
@@ -64,8 +66,9 @@ export function VoicePicker({ selected, onPick }: Props) {
     <section className="voices" aria-label="Pilih suara">
       <h3>Pilih suara</h3>
       <p className="lead">
-        Suara dari pustaka komunitas Fish Audio. Dengarkan contohnya, lalu pilih satu supaya semua adegan
-        memakai suara yang sama. Pastikan Anda berhak memakai suara yang dipilih.
+        {lead ??
+          "Suara dari pustaka komunitas Fish Audio. Dengarkan contohnya, lalu pilih satu supaya semua adegan memakai suara yang sama."}{" "}
+        Pastikan Anda berhak memakai suara yang dipilih.
       </p>
       <div className="voice-search">
         <input

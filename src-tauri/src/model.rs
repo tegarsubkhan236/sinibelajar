@@ -42,6 +42,10 @@ pub struct Workspace {
     /// Lemo style slug; only used when `video_engine` is `lemo`.
     #[serde(default)]
     pub lemo_style: String,
+    /// The narration is a conversation between actors (each with their own voice) instead of
+    /// one narrator. Off for files from before actors existed.
+    #[serde(default)]
+    pub dialogue: bool,
 }
 
 pub const ENGINE_REMOTION: &str = "remotion";
@@ -75,6 +79,8 @@ fn custom_style() -> String {
 #[serde(rename_all = "lowercase")]
 pub enum Step {
     Narration,
+    /// Actors: who speaks the narration's lines, with their voice and illustration.
+    Cast,
     Audio,
     Video,
     Combine,
@@ -100,6 +106,9 @@ pub struct StepState {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Steps {
     pub narration: StepState,
+    /// Projects from before actors existed load with an empty cast step.
+    #[serde(default)]
+    pub cast: StepState,
     pub audio: StepState,
     pub video: StepState,
     pub combine: StepState,
@@ -113,6 +122,7 @@ impl Steps {
     pub fn get(&self, step: Step) -> &StepState {
         match step {
             Step::Narration => &self.narration,
+            Step::Cast => &self.cast,
             Step::Audio => &self.audio,
             Step::Video => &self.video,
             Step::Combine => &self.combine,
@@ -124,6 +134,7 @@ impl Steps {
     pub fn get_mut(&mut self, step: Step) -> &mut StepState {
         match step {
             Step::Narration => &mut self.narration,
+            Step::Cast => &mut self.cast,
             Step::Audio => &mut self.audio,
             Step::Video => &mut self.video,
             Step::Combine => &mut self.combine,
@@ -153,14 +164,70 @@ pub struct Project {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Scene {
     pub title: String,
+    /// Everything said in the scene. In a conversation: one "Name: text" line per spoken line,
+    /// so the steps that only read text (caption, Lemo's on-screen text) keep working.
     pub narration: String,
     pub visual: String,
+    /// The spoken lines of a conversation, in order. Empty for a plain narrator scene.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<Line>,
+}
+
+/// The name the narration writer uses for lines that no actor speaks.
+pub const NARRATOR: &str = "Narator";
+
+/// One spoken line of a conversation. `speaker` is the name the narration uses
+/// ([`NARRATOR`] for the narrator); the cast step links each name to an actor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    pub speaker: String,
+    pub text: String,
+}
+
+impl Line {
+    pub fn is_narrator(&self) -> bool {
+        is_narrator(&self.speaker)
+    }
+}
+
+pub fn is_narrator(name: &str) -> bool {
+    name.trim().eq_ignore_ascii_case(NARRATOR)
+}
+
+/// A recurring character of a workspace (kept in `actors/actors.json` next to
+/// `workspace.json`), so the same actor keeps one look and one voice across a series.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Actor {
+    /// `[a-z0-9-]`, unique in the workspace; also the id scenes use in `<Aktor id="..."/>`.
+    pub id: String,
+    pub name: String,
+    /// Looks, clothes, colours and age, in a few sentences: the brief for the illustration.
+    pub appearance: String,
+    /// How they talk and behave; helps the narration writer keep them in character.
+    #[serde(default)]
+    pub personality: String,
+    /// Fish Audio voice; empty until the user picks one.
+    #[serde(default)]
+    pub voice_id: String,
+    /// The voice's name, shown in the app.
+    #[serde(default)]
+    pub voice_title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioTrack {
     pub file: String,
     pub duration_secs: f64,
+    /// When each spoken line of a conversation plays, from the start of the scene.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<LineTiming>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LineTiming {
+    pub speaker: String,
+    pub start_secs: f64,
+    pub end_secs: f64,
 }
 
 #[cfg(test)]

@@ -333,7 +333,7 @@ mod tests {
     }
 
     fn scene(title: &str) -> Scene {
-        Scene { title: title.into(), narration: "N".into(), visual: "V".into() }
+        Scene { title: title.into(), narration: "N".into(), visual: "V".into(), lines: Vec::new() }
     }
 
     fn quiet(_: usize) {}

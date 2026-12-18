@@ -110,3 +110,49 @@ test("render with a Lottie asset makes a video with every frame", SLOW, async ()
   ).stdout.trim().replace(/,+$/, "");
   assert.equal(frames, "105");
 });
+
+test("actor mode checks a drawing and writes its still", SLOW, async () => {
+  const r = await runRenderer("actor", {
+    width: 720,
+    height: 720,
+    scenes: [{ file: fixture("actor.tsx"), title: "Raka", narration: "", durationInFrames: 30 }],
+  });
+  assert.equal(r.code, 0, JSON.stringify(r.last));
+  assert.deepEqual(r.last, { type: "done" });
+  // the renderer writes the still to job.output, whatever its extension
+  const head = fs.readFileSync(r.output).subarray(0, 8);
+  assert.equal(head.toString("hex"), "89504e470d0a1a0a");
+});
+
+test("actor mode rejects a drawing that breaks the rules", SLOW, async () => {
+  const r = await runRenderer("actor", {
+    scenes: [{ file: fixture("with-actor.tsx"), title: "X", narration: "", durationInFrames: 30 }],
+  });
+  assert.equal(r.code, 1);
+  assert.match(r.last.message, /tidak punya aktor/);
+});
+
+test("render places an actor that speaks on its lines", SLOW, async () => {
+  const r = await runRenderer("render", {
+    scenes: [
+      {
+        file: fixture("with-actor.tsx"),
+        title: "T",
+        narration: "N",
+        durationInFrames: 30,
+        lines: [{ actor: "raka", from: 0, to: 20 }],
+      },
+    ],
+    actors: [{ id: "raka", file: fixture("actor.tsx") }],
+  });
+  assert.equal(r.code, 0, JSON.stringify(r.last));
+  assert.ok(fs.statSync(r.output).size > 1000);
+});
+
+test("a line for an actor the job does not carry is refused", SLOW, async () => {
+  const r = await runRenderer("render", {
+    scenes: [{ file: fixture("good.tsx"), title: "T", narration: "N", durationInFrames: 30, lines: [{ actor: "x", from: 0, to: 5 }] }],
+  });
+  assert.equal(r.code, 1);
+  assert.match(r.last.message, /Waktu bicara/);
+});

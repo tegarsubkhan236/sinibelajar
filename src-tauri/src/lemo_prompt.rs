@@ -14,6 +14,8 @@ pub struct PromptInput<'a> {
     pub size: (u32, u32),
     /// Folder name under `films/`; the film is built only there.
     pub film_name: &'a str,
+    /// The actors of a conversation: name and looks. Empty for a plain narration.
+    pub actors: &'a [(String, String)],
 }
 
 fn quoted(text: &str) -> String {
@@ -46,6 +48,12 @@ pub fn build(input: &PromptInput) -> String {
     p.push_str(&format!(
         "  The film must be exactly {total:.2} seconds long in total, and each scene's text must stay on screen for its whole scene.\n"
     ));
+    if !input.actors.is_empty() {
+        p.push_str("- Characters: the scenes are a conversation; each scene text lists who says what as \"Name: line\". Draw a character sheet for every character first and keep each one looking exactly the same in every scene. Show who is speaking (for example their name beside their line, or the speaker in front). The characters:\n");
+        for (name, looks) in input.actors {
+            p.push_str(&format!("  - {}: {}\n", name.trim(), quoted(looks)));
+        }
+    }
     p.push_str(&format!("- Size: {w}x{h}, 30 fps.\n"));
     p.push_str("- No music (skip the score entirely to save time); a few simple sound effects are fine. No storyboard stop. No subtitles needed beyond what the style itself shows on screen.\n");
     p.push_str(&format!(
@@ -80,6 +88,7 @@ mod tests {
             scenes: &[(1.0, "x".to_string())],
             size: (1280, 720),
             film_name: "film-1",
+            actors: &[],
         });
         assert!(text.contains("films/film-1/sfx.wav"), "{text}");
         assert!(text.contains("no voice"), "{text}");
@@ -102,6 +111,7 @@ mod tests {
             scenes,
             size: (1280, 720),
             film_name: "film-1",
+            actors: &[],
         }
     }
 
@@ -182,5 +192,33 @@ mod tests {
         ] {
             assert!(!p.contains(word), "{word} in prompt");
         }
+    }
+
+    #[test]
+    fn a_conversation_lists_its_characters() {
+        let actors = vec![("Raka".to_string(), "guru muda, kemeja biru".to_string())];
+        let text = build(&PromptInput {
+            style: "whiteboard",
+            topic: "t",
+            language: "Indonesia",
+            direction_notes: "",
+            scenes: &[(1.0, "Raka: Halo.".to_string())],
+            size: (1280, 720),
+            film_name: "film-1",
+            actors: &actors,
+        });
+        assert!(text.contains("character sheet"));
+        assert!(text.contains("  - Raka: \"guru muda, kemeja biru\""));
+        let plain = build(&PromptInput {
+            style: "whiteboard",
+            topic: "t",
+            language: "Indonesia",
+            direction_notes: "",
+            scenes: &[(1.0, "x".to_string())],
+            size: (1280, 720),
+            film_name: "film-1",
+            actors: &[],
+        });
+        assert!(!plain.contains("Characters"));
     }
 }

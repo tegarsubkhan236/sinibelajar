@@ -29,7 +29,7 @@ fn check_id(id: &str) -> Result<(), String> {
     }
 }
 
-fn slug(name: &str) -> String {
+pub(crate) fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -96,7 +96,7 @@ impl Store {
         fs::rename(&tmp, path).map_err(|e| io("Gagal menyimpan file", e))
     }
 
-    fn workspace_dir(&self, ws: &str) -> Result<PathBuf, String> {
+    pub(crate) fn workspace_dir(&self, ws: &str) -> Result<PathBuf, String> {
         check_id(ws)?;
         Ok(self.root.join(ws))
     }
@@ -199,6 +199,7 @@ mod tests {
             animation_style: "custom".to_string(),
             video_engine: "remotion".to_string(),
             lemo_style: String::new(),
+            dialogue: false,
         }
     }
 

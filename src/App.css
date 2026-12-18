@@ -471,6 +471,76 @@ textarea {
   margin-top: 4px;
 }
 
+/* Conversation lines in the narration step. */
+.dialogue {
+  margin: 4px 0;
+  display: grid;
+  gap: 4px;
+}
+
+.dialogue-line {
+  display: grid;
+  grid-template-columns: 10ch 1fr;
+  gap: 8px;
+}
+
+.dialogue-line dt {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.dialogue-line dd {
+  margin: 0;
+}
+
+/* Actors: the project's actor step and the workspace library. */
+.actors {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.cast-list {
+  list-style: none;
+  margin: 8px 0 16px;
+  padding: 0;
+}
+
+.cast-row {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.cast-still {
+  width: 120px;
+  height: 120px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--line);
+  overflow: hidden;
+  text-align: center;
+  font-size: 12px;
+}
+
+.cast-still img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.cast-info p {
+  margin: 4px 0;
+}
+
+.cast-notes {
+  margin: 0 0 8px;
+  padding-left: 20px;
+}
+
 .tracks {
   list-style: none;
   margin: 4px 0 16px;

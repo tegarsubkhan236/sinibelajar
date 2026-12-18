@@ -2,7 +2,7 @@
 
 use crate::caption::{self, CaptionFile};
 use crate::jobs::{JobCtx, Jobs};
-use crate::model::{AudioTrack, Project, Scene, Step, Workspace};
+use crate::model::{Actor, AudioTrack, Project, Scene, Step, Workspace};
 use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
 use crate::settings::{self, Settings};
@@ -47,6 +47,18 @@ pub struct ProjectView {
     pub video_engine: String,
     /// The last Lemo run of this project (also a failed one), if any.
     pub lemo_run: Option<crate::lemo_run::RunRecord>,
+    /// Which actor plays each speaker of a conversation, and notes from the actor step.
+    pub cast: crate::cast::CastFile,
+}
+
+/// An actor with its illustration, as the app shows it.
+#[derive(Debug, Serialize)]
+pub struct ActorView {
+    pub actor: Actor,
+    /// The still of the illustration (absolute path), when there is one.
+    pub still: Option<String>,
+    /// Modified time of the still in ms, so the picture refreshes after a new drawing.
+    pub still_version: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -106,6 +118,7 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
         youtube_video: upload::load_result(&dir),
         video_engine: store.load_workspace(ws)?.video_engine,
         lemo_run: crate::lemo_run::read_record(&dir),
+        cast: crate::cast::load(&dir),
     })
 }
 
@@ -153,8 +166,95 @@ pub fn finish_step(
 fn is_implemented(step: Step) -> bool {
     matches!(
         step,
-        Step::Narration | Step::Audio | Step::Video | Step::Combine | Step::Caption | Step::Upload
+        Step::Narration
+            | Step::Cast
+            | Step::Audio
+            | Step::Video
+            | Step::Combine
+            | Step::Caption
+            | Step::Upload
     )
+}
+
+fn actor_views(store: &Store, ws: &str) -> Result<Vec<ActorView>, String> {
+    crate::actors::load(store, ws)?
+        .into_iter()
+        .map(|actor| {
+            let still = crate::actors::art_files(store, ws, &actor.id)?.still;
+            let version = file_version(&still);
+            Ok(ActorView {
+                actor,
+                still: version.map(|_| still.to_string_lossy().to_string()),
+                still_version: version,
+            })
+        })
+        .collect()
+}
+
+/// The workspace's actors with their illustrations.
+#[tauri::command]
+pub fn list_actors(state: State<'_, AppState>, workspace: String) -> Result<Vec<ActorView>, String> {
+    actor_views(&state.store, &workspace)
+}
+
+/// Adds (empty id) or updates an actor; returns the whole list. Saved from a project's actor
+/// step, a changed voice or look makes that project's later steps need a new run.
+#[tauri::command]
+pub fn save_actor(
+    state: State<'_, AppState>,
+    workspace: String,
+    actor: Actor,
+    project: Option<String>,
+) -> Result<Vec<ActorView>, String> {
+    let before = crate::actors::load(&state.store, &workspace)?
+        .into_iter()
+        .find(|a| a.id == actor.id);
+    let saved = crate::actors::upsert(&state.store, &workspace, actor)?;
+    if let (Some(project), Some(before)) = (project, before)
+        && (before.voice_id != saved.voice_id || before.appearance != saved.appearance)
+    {
+        crate::cast::actor_changed(&state.store, &workspace, &project, &saved.id)?;
+    }
+    actor_views(&state.store, &workspace)
+}
+
+#[tauri::command]
+pub fn delete_actor(
+    state: State<'_, AppState>,
+    workspace: String,
+    id: String,
+) -> Result<Vec<ActorView>, String> {
+    crate::actors::delete(&state.store, &workspace, &id)?;
+    actor_views(&state.store, &workspace)
+}
+
+/// Throws the illustration away; the next actor step draws it again. From a project, its
+/// actor step is marked to run again.
+#[tauri::command]
+pub fn redraw_actor(
+    state: State<'_, AppState>,
+    workspace: String,
+    id: String,
+    project: Option<String>,
+) -> Result<Vec<ActorView>, String> {
+    crate::actors::forget_art(&state.store, &workspace, &id)?;
+    if let Some(project) = project {
+        crate::cast::needs_drawing(&state.store, &workspace, &project)?;
+    }
+    actor_views(&state.store, &workspace)
+}
+
+/// The user picks which actor plays a speaker of this project.
+#[tauri::command]
+pub fn set_cast_role(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+    speaker: String,
+    actor: String,
+) -> Result<ProjectView, String> {
+    crate::cast::set_role(&state.store, &workspace, &project, &speaker, &actor)?;
+    project_view(&state.store, &workspace, &project)
 }
 
 /// Voices from the public Fish Audio library, for the workspace voice picker.
@@ -373,6 +473,14 @@ pub fn run_step(
                 &ctx,
                 model,
                 &learned_section(&state, &settings, false),
+            ),
+            Step::Cast => crate::cast::run(
+                &state.store,
+                &workspace,
+                &project,
+                &ctx,
+                &state.renderer_dir,
+                model,
             ),
             Step::Audio => tts::run(
                 &state.store,
@@ -824,6 +932,7 @@ mod tests {
                 animation_style: "custom".to_string(),
                 video_engine: "remotion".to_string(),
                 lemo_style: String::new(),
+                dialogue: false,
             })
             .unwrap();
         let p = store.create_project(&ws.id, "P").unwrap();
@@ -845,6 +954,7 @@ mod tests {
         store.save_workspace(w).unwrap();
         let mut p = store.load_project(&ws, &id).unwrap();
         p.steps.narration.status = StepStatus::Done;
+        p.steps.cast.status = StepStatus::Done;
         store.save_project(&ws, &p).unwrap();
         let err = begin_step(&store, &ws, &id, Step::Audio, None).unwrap_err();
         assert!(err.contains("tanpa suara"), "got {err:?}");
@@ -870,6 +980,7 @@ mod tests {
 
         let mut p = store.load_project(&ws, &id).unwrap();
         p.steps.narration.status = StepStatus::Done;
+        p.steps.cast.status = StepStatus::Done;
         store.save_project(&ws, &p).unwrap();
         begin_step(&store, &ws, &id, Step::Audio, Some("diabaikan".to_string())).unwrap();
         assert_eq!(store.load_project(&ws, &id).unwrap().prompt, "Jelaskan sel");

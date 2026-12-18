@@ -13,7 +13,7 @@ import type { View } from "../App";
 
 export type Scenario = "full" | "empty" | "offline";
 
-const ORDER: Step[] = ["narration", "audio", "video", "combine", "caption", "upload"];
+const ORDER: Step[] = ["narration", "cast", "audio", "video", "combine", "caption", "upload"];
 
 const LONG_WS = "Pelajaran Ilmu Pengetahuan Alam dan Sosial Terpadu untuk Kelas Tujuh Semester Dua";
 const LONG_PROJECT =
@@ -32,6 +32,7 @@ function ws(id: string, name: string): Workspace {
     animation_style: "notebook",
     video_engine: "remotion",
     lemo_style: "",
+    dialogue: id === "ws1",
   };
 }
 
@@ -93,10 +94,10 @@ const LEMO_STYLES = [
   ["swiss-motion", "Swiss Motion Graphics", "Graphic & Type"],
 ].map(([slug, name, category]) => ({ slug, name, category }));
 const PROJECTS: Record<string, Project[]> = {
-  ws1: [proj("p1", "Siklus air", [D, D, S]), proj("p2", "Fotosintesis", [D, D, D, D, D, D])],
+  ws1: [proj("p1", "Siklus air", [D, D, D, S]), proj("p2", "Fotosintesis", [D, D, D, D, D, D, D])],
   ws2: [
-    proj("p3", LONG_PROJECT, [D, D, D, D, D]),
-    proj("p4", "Rantai makanan", [D, D], { video: "Claude gagal membuat adegan 2." }),
+    proj("p3", LONG_PROJECT, [D, D, D, D, D, D]),
+    proj("p4", "Rantai makanan", [D, D, D], { video: "Claude gagal membuat adegan 2." }),
   ],
   ws3: [proj("p5", "Perang Diponegoro", [D])],
 };
@@ -138,7 +139,15 @@ function view(p: Project): ProjectView {
   return {
     project: p,
     scenes: [
-      { title: "Awan terbentuk", narration: "Uap air naik dan mendingin.", visual: "Awan putih bertambah." },
+      {
+        title: "Awan terbentuk",
+        narration: "Raka: Kenapa awan bisa ada?\nSari: Uap air naik dan mendingin.",
+        visual: "Awan putih bertambah.",
+        lines: [
+          { speaker: "Raka", text: "Kenapa awan bisa ada?" },
+          { speaker: "Sari", text: "Uap air naik dan mendingin." },
+        ],
+      },
       { title: "Hujan turun", narration: "Titik air berat jatuh ke bumi.", visual: "Hujan di atas bukit." },
       { title: "Kembali ke laut", narration: "Air mengalir lalu menguap lagi.", visual: "Sungai menuju laut." },
     ],
@@ -174,8 +183,28 @@ function view(p: Project): ProjectView {
     youtube_video: null,
     video_engine: PROJECTS.ws3.some((x) => x.id === p.id) ? "lemo" : "remotion",
     lemo_run: null,
+    cast: {
+      roles: [
+        { speaker: "Raka", actor_id: "raka" },
+        { speaker: "Sari", actor_id: "sari" },
+      ],
+      notes: ["Pilih suara untuk: Sari"],
+    },
   };
 }
+
+const ACTORS = [
+  {
+    actor: { id: "raka", name: "Raka", appearance: "remaja, rambut ikal, jaket hijau", personality: "penasaran", voice_id: "v1", voice_title: "Raka muda" },
+    still: null,
+    still_version: null,
+  },
+  {
+    actor: { id: "sari", name: "Sari", appearance: "guru muda, kerudung biru", personality: "sabar", voice_id: "", voice_title: "" },
+    still: null,
+    still_version: null,
+  },
+];
 
 export function installMock(scenario: Scenario): void {
   const callbacks = new Map<number, (e: unknown) => void>();
@@ -277,6 +306,16 @@ export function installMock(scenario: Scenario): void {
         return { tools: [], library: "missing", deps: false, ready: false, home: "" };
       case "list_voices":
         return { voices: [], has_more: false };
+      case "list_actors":
+      case "save_actor":
+      case "delete_actor":
+      case "redraw_actor":
+        return ACTORS;
+      case "set_cast_role": {
+        const found = (PROJECTS[args.workspace as string] ?? []).find((p) => p.id === args.project);
+        if (!found) throw "Project tidak ditemukan";
+        return view(found);
+      }
       case "save_workspace":
         return { ...(args.workspace as Workspace), id: "ws-new" };
       default:

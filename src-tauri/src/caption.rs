@@ -283,6 +283,7 @@ mod tests {
             animation_style: "custom".to_string(),
             video_engine: "remotion".to_string(),
             lemo_style: String::new(),
+            dialogue: false,
         }
     }
 
@@ -292,11 +293,13 @@ mod tests {
                 title: "Bahan".to_string(),
                 narration: "Tumbuhan butuh air.".to_string(),
                 visual: "v".to_string(),
+                lines: Vec::new(),
             },
             Scene {
                 title: "Hasil".to_string(),
                 narration: "Lalu menjadi gula.".to_string(),
                 visual: "v".to_string(),
+                lines: Vec::new(),
             },
         ]
     }
@@ -448,7 +451,7 @@ mod tests {
         // Audio left over from when the workspace used Remotion must not count.
         Store::write_json(
             &pdir.join(tts::AUDIO_FILE),
-            &vec![AudioTrack { file: "a.mp3".into(), duration_secs: 99.0 }],
+            &vec![AudioTrack { file: "a.mp3".into(), duration_secs: 99.0, lines: Vec::new() }],
         )
         .unwrap();
         let made = crate::process::command("ffmpeg")

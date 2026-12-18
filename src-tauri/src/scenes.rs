@@ -6,7 +6,7 @@ use crate::claude;
 use crate::jobs::JobCtx;
 use crate::model::{AudioTrack, Scene, Workspace};
 use crate::narration::{self, NarrationFile};
-use crate::render::{self, Job, JobAsset, JobScene};
+use crate::render::{self, Job, JobActor, JobAsset, JobLine, JobScene};
 use serde::{Deserialize, Serialize};
 use crate::store::Store;
 use crate::styles;
@@ -52,6 +52,94 @@ pub struct SceneAssets {
     pub offered: Vec<JobAsset>,
     /// Something the user should know, such as LottieFiles not being connected.
     pub note: Option<String>,
+}
+
+/// The actors of a conversation, as the scenes see them.
+#[derive(Debug, Clone, Default)]
+pub struct CastInfo {
+    /// The prompt section about the actors; empty for a plain narration.
+    pub block: String,
+    /// The actors that have an illustration, for `<Aktor id="..."/>`.
+    pub actors: Vec<JobActor>,
+    /// Part of the scene hash: another actor or a new drawing writes the scenes again.
+    pub key: String,
+    /// Speaker name (lower case) to actor id.
+    ids: Vec<(String, String)>,
+}
+
+impl CastInfo {
+    /// When each actor with an illustration speaks in a scene, in frames.
+    pub fn lines(&self, track: &AudioTrack) -> Vec<JobLine> {
+        track
+            .lines
+            .iter()
+            .filter_map(|l| {
+                let wanted = l.speaker.to_lowercase();
+                let (_, actor) = self.ids.iter().find(|(s, _)| *s == wanted)?;
+                self.actors.iter().any(|a| a.id == *actor).then(|| JobLine {
+                    actor: actor.clone(),
+                    from: (l.start_secs * FPS as f64).round() as u32,
+                    to: (l.end_secs * FPS as f64).round() as u32,
+                })
+            })
+            .collect()
+    }
+}
+
+/// Reads the project's actors. A plain narration gives an empty [`CastInfo`].
+pub fn cast_info(store: &Store, ws: &str, id: &str, scenes: &[Scene]) -> Result<CastInfo, String> {
+    if scenes.iter().all(|s| s.lines.is_empty()) {
+        return Ok(CastInfo::default());
+    }
+    let castings = crate::cast::castings(store, ws, id)?;
+    let mut info = CastInfo::default();
+    let mut drawn = Vec::new();
+    let mut undrawn = Vec::new();
+    let mut key = Vec::new();
+    for c in &castings {
+        let files = crate::actors::art_files(store, ws, &c.actor.id)?;
+        info.ids.push((c.speaker.to_lowercase(), c.actor.id.clone()));
+        if info.actors.iter().any(|a| a.id == c.actor.id) {
+            continue;
+        }
+        match fs::read(&files.code) {
+            Ok(code) => {
+                let digest: String = Sha256::digest(&code).iter().take(6).map(|b| format!("{b:02x}")).collect();
+                key.push(format!("{}={}:{digest}", c.speaker, c.actor.id));
+                info.actors.push(JobActor { id: c.actor.id.clone(), file: files.code.to_string_lossy().to_string() });
+                drawn.push(format!("- id \"{}\": {} ({})", c.actor.id, c.speaker, c.actor.appearance.replace('\n', " ")));
+            }
+            Err(_) => {
+                key.push(format!("{}={}:{}", c.speaker, c.actor.id, c.actor.appearance));
+                undrawn.push(format!("- {}: {}", c.speaker, c.actor.appearance.replace('\n', " ")));
+            }
+        }
+    }
+    let mut block = String::from(
+        "AKTOR\nAdegan ini bagian dari percakapan. Tampilkan tokoh yang sedang berbicara dengan jelas, \
+         dan tokoh lain yang ikut di adegan boleh tetap terlihat.",
+    );
+    if !drawn.is_empty() {
+        block.push_str(
+            "\nTokoh berikut sudah punya gambar tetap (lembar karakter). Pakai gambar itu, jangan menggambar \
+             ulang tokohnya sendiri: `import { Aktor } from \"./aktor\";` lalu misalnya \
+             `<Aktor id=\"...\" style={{ position: \"absolute\", left: ..., bottom: ..., width: ..., height: ... }} />`. \
+             Atribut lain yang boleh hanya `ekspresi` (\"biasa\" | \"senang\" | \"kaget\" | \"serius\" | \"sedih\") \
+             dan `arah` (\"kiri\" | \"kanan\"), ditulis langsung sebagai teks. Mulut tokoh bergerak sendiri \
+             tepat saat suaranya terdengar, jadi jangan mengatur waktu bicara. Tulis id persis seperti di daftar:\n",
+        );
+        block.push_str(&drawn.join("\n"));
+    }
+    if !undrawn.is_empty() {
+        block.push_str(
+            "\nTokoh berikut belum punya gambar. Gambar sendiri dengan SVG sesuai penampilannya, \
+             dan buat sama persis di setiap adegan:\n",
+        );
+        block.push_str(&undrawn.join("\n"));
+    }
+    info.block = block;
+    info.key = key.join("|");
+    Ok(info)
 }
 
 /// An asset a stored scene placed, and the file it was written for.
@@ -164,7 +252,7 @@ pub fn style_block(w: &Workspace, mode: StyleMode, root: &Path) -> Result<String
 }
 
 /// What the style contributes to the scene hash; empty for `custom`, so old scenes stay reusable.
-fn style_key(w: &Workspace, root: &Path) -> String {
+pub(crate) fn style_key(w: &Workspace, root: &Path) -> String {
     match styles::find(&w.animation_style) {
         Some(style) => format!("{}\0{}", style.id, styles::fingerprint(root, style.id)),
         None => String::new(),
@@ -179,11 +267,15 @@ pub fn build_scene_input(
     previous_error: Option<&str>,
 ) -> String {
     let (width, height) = w.aspect.size();
+    let said = if s.lines.is_empty() {
+        format!("Narasi: {}", s.narration)
+    } else {
+        format!("Percakapan (urutan bicara):\n{}", s.narration)
+    };
     let mut input = format!(
-        "{style}\n\nJudul adegan: {title}\nNarasi: {narration}\nGambaran visual: {visual}\n\n\
+        "{style}\n\nJudul adegan: {title}\n{said}\nGambaran visual: {visual}\n\n\
          Durasi: {frames} frame pada {FPS} fps ({secs:.1} detik). Ukuran video: {width}x{height}.",
         title = s.title,
-        narration = s.narration,
         visual = s.visual,
         secs = frames as f64 / FPS as f64,
     );
@@ -304,6 +396,7 @@ fn build_in_stage(
     ask_code: &mut impl FnMut(&str) -> Result<String, String>,
     check_scene: &mut impl FnMut(&JobScene) -> Result<(), String>,
     assets_for: &mut dyn FnMut(usize, &Scene) -> SceneAssets,
+    cast: &CastInfo,
     render_video: impl FnOnce(&Job) -> Result<(), String>,
 ) -> Result<Built, String> {
     let (width, height) = workspace.aspect.size();
@@ -332,6 +425,8 @@ fn build_in_stage(
             narration: scene.narration.clone(),
             duration_in_frames: n_frames,
             assets,
+            lines: cast.lines(track),
+            actors: cast.actors.clone(),
         };
 
         if let Some(Some(old)) = reusable.get(i) {
@@ -385,6 +480,7 @@ fn build_in_stage(
         fps: FPS,
         output: stage.join(VIDEO_FILE).to_string_lossy().to_string(),
         assets: job_assets,
+        actors: cast.actors.clone(),
     };
     render_video(&job)?;
     Ok(Built { fallbacks, used, notes })
@@ -492,7 +588,15 @@ pub fn run_with_assets(
     }
     // Missing style files stop the job here, before any Claude call.
     let style = style_block(&workspace, mode, root)?;
-    let key = style_key(&workspace, root);
+    let cast = cast_info(store, ws, id, &file.scenes)?;
+    let (style, key) = if cast.block.is_empty() {
+        (style, style_key(&workspace, root))
+    } else {
+        (
+            format!("{style}\n\n{}", cast.block),
+            format!("{}\0{}", style_key(&workspace, root), cast.key),
+        )
+    };
     check_cancelled(ctx)?;
 
     let staging = dir.join(STAGING_DIR);
@@ -513,6 +617,7 @@ pub fn run_with_assets(
         &mut ask_code,
         &mut check_scene,
         assets_for,
+        &cast,
         render_video,
     )
     .and_then(|built| {
@@ -646,6 +751,7 @@ pub fn run(
                 fps: FPS,
                 output: String::new(),
                 assets: scene.assets.clone(),
+                actors: scene.actors.clone(),
             };
             render::run_node(
                 renderer_dir,
@@ -696,6 +802,7 @@ mod tests {
             animation_style: "custom".to_string(),
             video_engine: "remotion".to_string(),
             lemo_style: String::new(),
+            dialogue: false,
         }
     }
 
@@ -704,6 +811,7 @@ mod tests {
             title: title.to_string(),
             narration: format!("Narasi {title}."),
             visual: format!("Visual {title}"),
+            lines: Vec::new(),
         }
     }
 
@@ -774,6 +882,7 @@ mod tests {
             animation_style: "notebook".to_string(),
             video_engine: "remotion".to_string(),
             lemo_style: String::new(),
+            dialogue: false,
             ..workspace()
         }
     }
@@ -998,6 +1107,7 @@ mod tests {
             .map(|(i, s)| AudioTrack {
                 file: format!("scene-{i}.mp3"),
                 duration_secs: *s,
+                lines: Vec::new(),
             })
             .collect();
         Store::write_json(&pdir.join(tts::AUDIO_FILE), &tracks).unwrap();
@@ -1113,10 +1223,12 @@ mod tests {
             AudioTrack {
                 file: "a.mp3".to_string(),
                 duration_secs: 3.0,
+                lines: Vec::new(),
             },
             AudioTrack {
                 file: "b.mp3".to_string(),
                 duration_secs: 0.5,
+                lines: Vec::new(),
             },
         ];
         Store::write_json(&pdir.join(tts::AUDIO_FILE), &tracks).unwrap();

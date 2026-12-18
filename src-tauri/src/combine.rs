@@ -418,6 +418,7 @@ mod tests {
                 animation_style: "custom".to_string(),
                 video_engine: "remotion".to_string(),
                 lemo_style: String::new(),
+                dialogue: false,
             })
             .unwrap();
         let p = store.create_project(&ws.id, "P").unwrap();
@@ -438,10 +439,12 @@ mod tests {
             AudioTrack {
                 file: "s1.mp3".to_string(),
                 duration_secs: 1.0,
+                lines: Vec::new(),
             },
             AudioTrack {
                 file: "s2.mp3".to_string(),
                 duration_secs: 1.0,
+                lines: Vec::new(),
             },
         ];
         Store::write_json(&dir.join(tts::AUDIO_FILE), &tracks).unwrap();
@@ -531,6 +534,7 @@ mod tests {
                 animation_style: "custom".to_string(),
                 video_engine: "lemo".to_string(),
                 lemo_style: String::new(),
+                dialogue: false,
             })
             .unwrap();
         let p = store.create_project(&ws.id, "P").unwrap();
@@ -547,6 +551,7 @@ mod tests {
             &vec![AudioTrack {
                 file: "s1.mp3".to_string(),
                 duration_secs: 2.0,
+                lines: Vec::new(),
             }],
         )
         .unwrap();

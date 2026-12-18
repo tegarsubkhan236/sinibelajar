@@ -8,10 +8,11 @@ import {
   type Workspace,
 } from "../api";
 import type { Go } from "../App";
+import { ActorLibrary } from "../components/ActorLibrary";
 import { LemoPicker } from "../components/LemoPicker";
 import { StylePicker } from "../components/StylePicker";
 import { PipelineDots, StatusPill } from "../components/ui";
-import { pipelineCells, projectStatus, stepsDone } from "../lib/pipeline";
+import { pipelineCells, projectStatus, stepsDone, usedSteps } from "../lib/pipeline";
 import { VoicePicker } from "../components/VoicePicker";
 
 const ASPECTS: { value: Aspect; label: string }[] = [
@@ -172,6 +173,20 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
             />
             <small>Gaya bahasa, panjang video, dan siapa penontonnya.</small>
           </label>
+          <label className="upload-check">
+            <input
+              type="checkbox"
+              checked={draft.dialogue}
+              onChange={(e) => set("dialogue", e.target.checked)}
+            />
+            <span>
+              Percakapan antar tokoh
+              <small>
+                Narasi ditulis sebagai percakapan beberapa tokoh (bisa dengan narator). Setelah narasi ada
+                langkah Aktor untuk membuat atau memilih aktor, suara, dan ilustrasinya.
+              </small>
+            </span>
+          </label>
           <fieldset className="engine">
             <legend>Mesin video</legend>
             <label className="upload-check">
@@ -259,7 +274,7 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
             </label>
           </div>
           <label className="field">
-            <span>Voice ID Fish Audio</span>
+            <span>{draft.dialogue ? "Voice ID Fish Audio untuk narator" : "Voice ID Fish Audio"}</span>
             <input
               value={draft.voice_id}
               placeholder="Kosongkan untuk suara bawaan"
@@ -286,6 +301,7 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
           </div>
         </form>
       )}
+      {saved?.dialogue && <ActorLibrary ws={ws} />}
       </div>
 
       <aside className="card ws-projects">
@@ -332,7 +348,7 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
                     </button>
                     <PipelineDots cells={pipelineCells(p, null, voiceless)} />
                     <small className="muted">
-                      {stepsDone(p, voiceless)} dari {voiceless ? 4 : 6} langkah selesai
+                      {stepsDone(p, voiceless)} dari {usedSteps(voiceless).length} langkah selesai
                     </small>
                   </td>
                   <td className="cell-status">

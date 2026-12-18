@@ -18,6 +18,27 @@ pub struct JobScene {
     /// Lottie assets this scene may place; the job carries them in its own `assets`.
     #[serde(skip)]
     pub assets: Vec<JobAsset>,
+    /// When each actor speaks in this scene, so `<Aktor id="..."/>` moves its mouth by itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<JobLine>,
+    /// Actors this scene may place; the job carries them in its own `actors`.
+    #[serde(skip)]
+    pub actors: Vec<JobActor>,
+}
+
+/// An actor speaking from frame `from` up to (not including) `to`, counted from the scene start.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JobLine {
+    pub actor: String,
+    pub from: u32,
+    pub to: u32,
+}
+
+/// An actor's illustration (a Remotion component) that scenes place with `<Aktor id="..."/>`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JobActor {
+    pub id: String,
+    pub file: String,
 }
 
 /// A Lottie file from the library that a render job carries.
@@ -39,6 +60,8 @@ pub struct Job {
     pub output: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<JobAsset>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub actors: Vec<JobActor>,
 }
 
 /// Writes `job` to `job_file` and runs `node render.mjs <mode> <job_file>`.
@@ -104,12 +127,15 @@ mod tests {
                 narration: "N".to_string(),
                 duration_in_frames: 45,
                 assets: Vec::new(),
+                lines: Vec::new(),
+                actors: Vec::new(),
             }],
             width: 1280,
             height: 720,
             fps: 30,
             output: "x.mp4".to_string(),
             assets: Vec::new(),
+            actors: Vec::new(),
         }
     }
 

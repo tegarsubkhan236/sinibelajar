@@ -73,6 +73,7 @@ export function Library({ go, job, tick }: { go: Go; job: JobProgress | null; ti
         animation_style: "notebook",
         video_engine: "remotion",
         lemo_style: "",
+        dialogue: false,
       });
       setName("");
       setCreating(false);

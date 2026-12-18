@@ -453,7 +453,19 @@ pub fn save_workspace(
 
 #[tauri::command]
 pub fn delete_workspace(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    state.store.delete_workspace(&id)
+    while_idle(&state, || state.store.delete_workspace(&id))
+}
+
+/// Deletes only while no step runs, so a running step never writes into a folder that is
+/// being removed. Holds the job slot meanwhile.
+fn while_idle(state: &AppState, work: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    state
+        .jobs
+        .start()
+        .map_err(|_| "Tunggu proses yang sedang berjalan selesai, lalu hapus lagi.".to_string())?;
+    let result = work();
+    state.jobs.finish();
+    result
 }
 
 #[tauri::command]
@@ -479,7 +491,7 @@ pub fn delete_project(
     workspace: String,
     project: String,
 ) -> Result<(), String> {
-    state.store.delete_project(&workspace, &project)
+    while_idle(&state, || state.store.delete_project(&workspace, &project))
 }
 
 /// Title written on the thumbnail: the chosen caption title, else the project name.

@@ -121,7 +121,7 @@ function App({ initialView }: { initialView?: View }) {
       <div className="main">
         <Topbar crumbs={crumbs} job={job} go={setView} />
         <main className="page">
-          {view.page === "library" && <Library go={setView} job={job} tick={tick} />}
+          {view.page === "library" && <Library go={setView} job={job} tick={tick} onDeleted={() => setWsRev((n) => n + 1)} />}
           {view.page === "channel" && <ChannelPage go={setView} />}
           {view.page === "workspace" && <WorkspacePage key={view.ws} ws={view.ws} go={setView} onSaved={() => setWsRev((n) => n + 1)} />}
           {view.page === "project" && (

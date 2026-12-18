@@ -11,6 +11,7 @@ import { ActorLibrary } from "../components/ActorLibrary";
 import { PipelineDots, StatusPill } from "../components/ui";
 import { pipelineCells, projectStatus, stepsDone, usedSteps } from "../lib/pipeline";
 import { VoicePicker } from "../components/VoicePicker";
+import { useConfirm } from "../components/ConfirmDialog";
 
 const ASPECTS: { value: Aspect; label: string }[] = [
   { value: "16:9", label: "16:9, layar lebar (1280x720)" },
@@ -22,6 +23,7 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
   const [saved, setSaved] = useState<Workspace | null>(null);
   const [draft, setDraft] = useState<Workspace | null>(null);
   const [projects, setProjects] = useState<Project[] | null>(null);
+  const [confirm, confirmDialog] = useConfirm();
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState(false);
@@ -77,7 +79,18 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
   }
 
   async function removeProject(p: Project) {
-    if (!window.confirm(`Hapus project "${p.name}" beserta semua hasilnya?`)) return;
+    const yes = await confirm({
+      title: "Hapus project?",
+      message: (
+        <p>
+          Project <strong>{p.name}</strong> dan semua hasilnya (narasi, suara, video, thumbnail) dihapus
+          dari komputer ini. Video yang sudah ada di YouTube tidak ikut terhapus.
+        </p>
+      ),
+      confirmLabel: "Hapus project",
+      danger: true,
+    });
+    if (!yes) return;
     try {
       await api.deleteProject(ws, p.id);
       await load();
@@ -87,8 +100,18 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
   }
 
   async function removeWorkspace() {
-    const label = saved?.name ?? "ini";
-    if (!window.confirm(`Hapus workspace "${label}" beserta semua project di dalamnya?`)) return;
+    const yes = await confirm({
+      title: "Hapus workspace?",
+      message: (
+        <p>
+          Workspace <strong>{saved?.name ?? "ini"}</strong> beserta {projects?.length ?? 0} project dan
+          aktornya dihapus dari komputer ini. Video yang sudah ada di YouTube tidak ikut terhapus.
+        </p>
+      ),
+      confirmLabel: "Hapus workspace",
+      danger: true,
+    });
+    if (!yes) return;
     try {
       await api.deleteWorkspace(ws);
       go({ page: "library" });
@@ -105,7 +128,7 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
     <>
       <div className="page-head">
         <h1>{saved?.name ?? "Workspace"}</h1>
-        <button className="btn btn-quiet" onClick={() => void removeWorkspace()}>
+        <button className="btn btn-quiet btn-danger-quiet" onClick={() => void removeWorkspace()}>
           Hapus workspace
         </button>
       </div>
@@ -276,7 +299,7 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
                     <StatusPill tone={status.tone}>{status.label}</StatusPill>
                   </td>
                   <td className="cell-act">
-                    <button className="btn btn-quiet" onClick={() => void removeProject(p)}>
+                    <button className="btn btn-quiet btn-danger-quiet" onClick={() => void removeProject(p)}>
                       Hapus
                     </button>
                   </td>
@@ -288,6 +311,7 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
       )}
       </aside>
       </div>
+      {confirmDialog}
     </>
   );
 }

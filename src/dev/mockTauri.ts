@@ -278,6 +278,9 @@ export function installMock(scenario: Scenario): void {
         if (!found) throw "Project tidak ditemukan";
         return view(found);
       }
+      case "delete_workspace":
+      case "delete_project":
+        return null;
       case "save_workspace":
         return { ...(args.workspace as Workspace), id: "ws-new" };
       default:

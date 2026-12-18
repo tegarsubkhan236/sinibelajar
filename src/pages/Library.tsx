@@ -8,6 +8,7 @@ import {
   type Workspace,
 } from "../api";
 import type { Go } from "../App";
+import { useConfirm } from "../components/ConfirmDialog";
 import { PipelineDots, StatCard, StatusPill } from "../components/ui";
 import { channelTotals, pipelineCells, projectStatus, sortByAttention } from "../lib/pipeline";
 
@@ -25,8 +26,17 @@ interface Loaded {
   channel: ChannelReport | null;
 }
 
-export function Library({ go, job, tick }: { go: Go; job: JobProgress | null; tick: number }) {
+interface Props {
+  go: Go;
+  job: JobProgress | null;
+  tick: number;
+  /** A workspace was deleted: the side menu reloads its list. */
+  onDeleted: () => void;
+}
+
+export function Library({ go, job, tick, onDeleted }: Props) {
   const [data, setData] = useState<Loaded | null>(null);
+  const [confirm, confirmDialog] = useConfirm();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +84,30 @@ export function Library({ go, job, tick }: { go: Go; job: JobProgress | null; ti
       setName("");
       setCreating(false);
       go({ page: "workspace", ws: ws.id });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  async function removeWorkspace(ws: Workspace) {
+    const count = data?.projects.filter((p) => p.ws.id === ws.id).length ?? 0;
+    const yes = await confirm({
+      title: "Hapus workspace?",
+      message: (
+        <p>
+          Workspace <strong>{ws.name}</strong> beserta {count} project dan aktornya dihapus dari komputer
+          ini. Video yang sudah ada di YouTube tidak ikut terhapus.
+        </p>
+      ),
+      confirmLabel: "Hapus workspace",
+      danger: true,
+    });
+    if (!yes) return;
+    setError(null);
+    try {
+      await api.deleteWorkspace(ws.id);
+      onDeleted();
+      await load();
     } catch (e) {
       setError(errorText(e));
     }
@@ -200,6 +234,43 @@ export function Library({ go, job, tick }: { go: Go; job: JobProgress | null; ti
           )}
         </div>
       )}
+
+      {data && data.workspaces.length > 0 && (
+        <div className="card">
+          <div className="card-head">Workspace</div>
+          <table className="table table-compact">
+            <tbody>
+              {data.workspaces.map((w) => {
+                const count = data.projects.filter((p) => p.ws.id === w.id).length;
+                const running = job !== null && job.workspace === w.id;
+                return (
+                  <tr key={w.id}>
+                    <td className="cell-name">
+                      <button className="link" title={w.name} onClick={() => go({ page: "workspace", ws: w.id })}>
+                        {w.name}
+                      </button>
+                      <small className="muted">
+                        {count} project · {w.aspect === "9:16" ? "Shorts 9:16" : w.aspect}
+                      </small>
+                    </td>
+                    <td className="cell-act">
+                      <button
+                        className="btn btn-quiet btn-danger-quiet"
+                        disabled={running}
+                        title={running ? "Tunggu proses di workspace ini selesai" : undefined}
+                        onClick={() => void removeWorkspace(w)}
+                      >
+                        Hapus
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {confirmDialog}
     </>
   );
 }

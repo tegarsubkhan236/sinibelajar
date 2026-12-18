@@ -11,7 +11,7 @@ export interface ProjectStatus {
   rank: number;
 }
 
-const ORDER: Step[] = ["narration", "audio", "video", "combine", "caption", "upload"];
+const ORDER: Step[] = ["narration", "cast", "audio", "video", "combine", "caption", "upload"];
 
 /** The steps a project goes through. A Lemo film has no voice: no audio and no combine step. */
 export function usedSteps(voiceless = false): Step[] {
@@ -70,6 +70,7 @@ export function initialStep(p: Project, running: Step | null, voiceless = false)
 
 export const STEP_TITLES: Record<Step, string> = {
   narration: "Narasi",
+  cast: "Aktor",
   audio: "Suara",
   video: "Video",
   combine: "Gabung",

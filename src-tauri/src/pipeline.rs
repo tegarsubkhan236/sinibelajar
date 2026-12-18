@@ -1,7 +1,8 @@
 use crate::model::{Step, StepStatus, Steps};
 
-const ORDER: [Step; 6] = [
+const ORDER: [Step; 7] = [
     Step::Narration,
+    Step::Cast,
     Step::Audio,
     Step::Video,
     Step::Combine,
@@ -98,9 +99,20 @@ mod tests {
         let mut s = Steps::default();
         assert!(!can_run(&s, Step::Audio));
         s.narration.status = StepStatus::Stale;
-        assert!(!can_run(&s, Step::Audio));
+        assert!(!can_run(&s, Step::Cast));
         s.narration.status = StepStatus::Done;
+        assert!(can_run(&s, Step::Cast));
+        assert!(!can_run(&s, Step::Audio), "the actors come before the voice");
+        s.cast.status = StepStatus::Done;
         assert!(can_run(&s, Step::Audio));
+    }
+
+    #[test]
+    fn new_narration_makes_the_cast_stale() {
+        let mut s = all_done();
+        succeed(&mut s, Step::Narration);
+        assert_eq!(s.cast.status, StepStatus::Stale);
+        assert!(!can_run(&s, Step::Audio));
     }
 
     #[test]
@@ -165,6 +177,9 @@ mod tests {
         let mut s = Steps::default();
         assert!(!can_run_for(&s, Step::Video, Flow::Voiceless));
         s.narration.status = StepStatus::Done;
+        assert!(can_run_for(&s, Step::Cast, Flow::Voiceless), "a film without voice still has actors");
+        assert!(!can_run_for(&s, Step::Video, Flow::Voiceless));
+        s.cast.status = StepStatus::Done;
         assert!(!can_run_for(&s, Step::Audio, Flow::Voiceless));
         assert!(can_run_for(&s, Step::Video, Flow::Voiceless), "no audio needed");
         s.video.status = StepStatus::Done;

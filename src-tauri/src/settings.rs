@@ -28,6 +28,13 @@ pub struct Settings {
     /// The user accepted that Claude runs commands on this computer for Lemo films.
     #[serde(default)]
     pub lemo_consent: bool,
+    /// Gemini image model for anime actors (used only when a Gemini key is saved).
+    #[serde(default = "default_image_model")]
+    pub gemini_image_model: String,
+}
+
+fn default_image_model() -> String {
+    crate::gemini::DEFAULT_MODEL.to_string()
 }
 
 pub const DEFAULT_LEMO_BUDGET: f64 = 10.0;
@@ -49,6 +56,7 @@ impl Default for Settings {
             claude_reads_skills: true,
             lemo_budget_usd: DEFAULT_LEMO_BUDGET,
             lemo_consent: false,
+            gemini_image_model: default_image_model(),
         }
     }
 }
@@ -71,6 +79,10 @@ impl Settings {
                 DEFAULT_LEMO_BUDGET
             },
             lemo_consent: self.lemo_consent,
+            gemini_image_model: match self.gemini_image_model.trim() {
+                "" => default_image_model(),
+                m => m.to_string(),
+            },
         }
     }
 }
@@ -115,6 +127,7 @@ mod tests {
             claude_reads_skills: false,
             lemo_budget_usd: 7.5,
             lemo_consent: true,
+            gemini_image_model: "gemini-3.1-flash-image".to_string(),
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), s);
@@ -170,5 +183,6 @@ mod tests {
         let loaded = load(&path);
         assert_eq!(loaded.lemo_budget_usd, 10.0);
         assert!(!loaded.lemo_consent);
+        assert_eq!(loaded.gemini_image_model, crate::gemini::DEFAULT_MODEL);
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::claude;
 use crate::jobs::JobCtx;
-use crate::model::{Scene, Workspace};
+use crate::model::{Actor, Line, NARRATOR, Scene, Workspace};
 use crate::store::Store;
 use crate::styles;
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,37 @@ apa adanya, dan arahan visual singkat. Narasi hanya berisi kalimat yang diucapka
 kurung, nomor adegan, atau catatan). Balas hanya dengan data sesuai skema.";
 
 const SCHEMA: &str = r#"{"type":"object","properties":{"scenes":{"type":"array","minItems":1,"items":{"type":"object","properties":{"title":{"type":"string"},"narration":{"type":"string"},"visual":{"type":"string"}},"required":["title","narration","visual"]}}},"required":["scenes"]}"#;
+
+/// The conversation form: every scene is a list of spoken lines, each with its speaker.
+const DIALOGUE_SCHEMA: &str = r#"{"type":"object","properties":{"scenes":{"type":"array","minItems":1,"items":{"type":"object","properties":{"title":{"type":"string"},"lines":{"type":"array","minItems":1,"items":{"type":"object","properties":{"speaker":{"type":"string"},"text":{"type":"string"}},"required":["speaker","text"]}},"visual":{"type":"string"}},"required":["title","lines","visual"]}}},"required":["scenes"]}"#;
+
+/// At most this many actors besides the narrator in one video, so each keeps a clear voice.
+pub const MAX_SPEAKERS: usize = 6;
+
+/// Asks for a conversation and lists the workspace's actors, so a series keeps its cast.
+pub fn dialogue_block(actors: &[Actor]) -> String {
+    let mut block = format!(
+        "\n\nBENTUK NASKAH: PERCAKAPAN\n\
+         Tulis tiap adegan sebagai percakapan antar tokoh di kolom \"lines\": tiap baris berisi nama \
+         pembicara (\"speaker\") dan kalimat yang diucapkannya apa adanya (\"text\"). Tokoh saling \
+         menjawab dengan wajar, dan materinya tetap tersampaikan lengkap lewat percakapan. Pakai \
+         \"{NARRATOR}\" sebagai pembicara untuk kalimat yang dibacakan narator (pembuka, penghubung). \
+         Tulis nama tiap tokoh persis sama di seluruh naskah, paling banyak {MAX_SPEAKERS} tokoh selain \
+         {NARRATOR}. Kalimat hanya berisi yang diucapkan, tanpa nama di depannya dan tanpa arahan \
+         panggung dalam kurung."
+    );
+    if !actors.is_empty() {
+        block.push_str(
+            "\n\nAktor yang sudah ada di workspace ini. Bila cocok dengan cerita, pakai mereka dengan \
+             nama yang persis sama dan sesuai kepribadiannya; tokoh baru boleh ditambahkan:",
+        );
+        for a in actors {
+            let about = if a.personality.is_empty() { &a.appearance } else { &a.personality };
+            block.push_str(&format!("\n- {}: {}", a.name, about.replace('\n', " ")));
+        }
+    }
+    block
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NarrationFile {
@@ -34,18 +65,65 @@ pub fn build_input(w: &Workspace, prompt: &str) -> String {
     )
 }
 
-/// Validates the AI's answer: at least one scene, every narration non-blank.
+/// Cleans the lines of one scene: trimmed, the narrator always spelled [`NARRATOR`], no blank text.
+fn clean_lines(lines: &mut Vec<Line>, scene: usize) -> Result<(), String> {
+    for line in lines.iter_mut() {
+        line.speaker = line.speaker.trim().trim_end_matches(':').trim().to_string();
+        line.text = line.text.trim().to_string();
+        if line.speaker.is_empty() || line.is_narrator() {
+            line.speaker = NARRATOR.to_string();
+        }
+    }
+    lines.retain(|l| !l.text.is_empty());
+    if lines.is_empty() {
+        return Err(format!("Percakapan adegan {scene} kosong"));
+    }
+    Ok(())
+}
+
+/// "Name: text" per line: what the steps that only read text see of a conversation.
+pub fn lines_as_text(lines: &[Line]) -> String {
+    lines
+        .iter()
+        .map(|l| format!("{}: {}", l.speaker, l.text))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The actors that speak, in order of their first line, each once (the narrator is not one).
+pub fn speakers(scenes: &[Scene]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for line in scenes.iter().flat_map(|s| &s.lines) {
+        if !line.is_narrator() && !names.iter().any(|n| n.eq_ignore_ascii_case(&line.speaker)) {
+            names.push(line.speaker.clone());
+        }
+    }
+    names
+}
+
+/// Validates the AI's answer: at least one scene, every narration non-blank. A scene with
+/// `lines` (a conversation) gets its narration written from them.
 pub fn parse_scenes(v: Value) -> Result<Vec<Scene>, String> {
     let list = v
         .get("scenes")
         .ok_or("Balasan AI tidak berisi daftar adegan")?;
-    let mut scenes: Vec<Scene> = serde_json::from_value(list.clone())
+    let mut scenes: Vec<Scene> = serde_json::from_value(with_blank_narration(list))
         .map_err(|e| format!("Format adegan dari AI salah: {e}"))?;
     if scenes.is_empty() {
         return Err("AI tidak menghasilkan adegan".to_string());
     }
+    // The narration is optional in the conversation schema.
+    for scene in list.as_array().into_iter().flatten() {
+        if scene.get("narration").is_none() && scene.get("lines").is_none() {
+            return Err("Adegan dari AI tidak berisi narasi".to_string());
+        }
+    }
     for (i, scene) in scenes.iter_mut().enumerate() {
         scene.title = scene.title.trim().to_string();
+        if !scene.lines.is_empty() {
+            clean_lines(&mut scene.lines, i + 1)?;
+            scene.narration = lines_as_text(&scene.lines);
+        }
         scene.narration = scene.narration.trim().to_string();
         scene.visual = scene.visual.trim().to_string();
         if scene.narration.is_empty() {
@@ -55,13 +133,27 @@ pub fn parse_scenes(v: Value) -> Result<Vec<Scene>, String> {
     Ok(scenes)
 }
 
+/// The conversation schema has no `narration`; fill a blank one so the scenes deserialize.
+fn with_blank_narration(list: &Value) -> Value {
+    let mut list = list.clone();
+    if let Some(items) = list.as_array_mut() {
+        for item in items {
+            if let Some(obj) = item.as_object_mut() {
+                obj.entry("narration").or_insert(Value::String(String::new()));
+            }
+        }
+    }
+    list
+}
+
 /// Same as [`run`], with the AI call injected so tests never reach the real CLI.
+/// `ask` gets the input and whether the conversation schema is wanted.
 pub fn run_with(
     store: &Store,
     ws: &str,
     id: &str,
     ctx: &JobCtx,
-    ask: impl FnOnce(&str) -> Result<Value, String>,
+    ask: impl FnOnce(&str, bool) -> Result<Value, String>,
 ) -> Result<(), String> {
     let workspace = store.load_workspace(ws)?;
     let project = store.load_project(ws, id)?;
@@ -70,8 +162,23 @@ pub fn run_with(
     }
 
     (ctx.progress)(0.05, "Meminta narasi dari Claude…");
-    let reply = ask(&build_input(&workspace, &project.prompt))?;
+    let mut input = build_input(&workspace, &project.prompt);
+    if workspace.dialogue {
+        input.push_str(&dialogue_block(&crate::actors::load(store, ws)?));
+    }
+    let reply = ask(&input, workspace.dialogue)?;
     let scenes = parse_scenes(reply)?;
+    if workspace.dialogue {
+        if scenes.iter().any(|s| s.lines.is_empty()) {
+            return Err("AI tidak menulis percakapan. Coba buat narasi lagi.".to_string());
+        }
+        let count = speakers(&scenes).len();
+        if count > MAX_SPEAKERS {
+            return Err(format!(
+                "Naskah memakai {count} tokoh, paling banyak {MAX_SPEAKERS}. Coba buat narasi lagi."
+            ));
+        }
+    }
 
     (ctx.progress)(0.95, "Menyimpan narasi");
     let path = store.project_dir(ws, id)?.join(FILE);
@@ -88,11 +195,11 @@ pub fn run(
     claude_model: Option<&str>,
     learned: &str,
 ) -> Result<(), String> {
-    run_with(store, ws, id, ctx, |input| {
+    run_with(store, ws, id, ctx, |input, dialogue| {
         claude::ask(
             SYSTEM,
             &format!("{input}{learned}"),
-            SCHEMA,
+            if dialogue { DIALOGUE_SCHEMA } else { SCHEMA },
             claude_model,
             &ctx.cancel,
         )
@@ -121,6 +228,7 @@ mod tests {
             animation_style: "custom".to_string(),
             video_engine: "remotion".to_string(),
             lemo_style: String::new(),
+            dialogue: false,
         }
     }
 
@@ -211,7 +319,7 @@ mod tests {
     #[test]
     fn run_writes_narration_file() {
         let (_dir, store, ws, id) = setup("Jelaskan fotosintesis");
-        run_with(&store, &ws, &id, &ctx(), |input| {
+        run_with(&store, &ws, &id, &ctx(), |input, _| {
             assert!(input.contains("Jelaskan fotosintesis"));
             Ok(two_scenes())
         })
@@ -224,9 +332,9 @@ mod tests {
     #[test]
     fn run_keeps_previous_result_when_ai_returns_no_scenes() {
         let (_dir, store, ws, id) = setup("Jelaskan fotosintesis");
-        run_with(&store, &ws, &id, &ctx(), |_| Ok(two_scenes())).unwrap();
+        run_with(&store, &ws, &id, &ctx(), |_, _| Ok(two_scenes())).unwrap();
 
-        let err = run_with(&store, &ws, &id, &ctx(), |_| Ok(json!({"scenes": []}))).unwrap_err();
+        let err = run_with(&store, &ws, &id, &ctx(), |_, _| Ok(json!({"scenes": []}))).unwrap_err();
         assert!(!err.is_empty());
         let path = store.project_dir(&ws, &id).unwrap().join(FILE);
         let saved: NarrationFile = Store::read_json(&path).unwrap();
@@ -237,7 +345,7 @@ mod tests {
     fn run_does_not_call_ai_when_prompt_is_blank() {
         let (_dir, store, ws, id) = setup("   ");
         let called = Cell::new(false);
-        let err = run_with(&store, &ws, &id, &ctx(), |_| {
+        let err = run_with(&store, &ws, &id, &ctx(), |_, _| {
             called.set(true);
             Ok(two_scenes())
         })
@@ -253,10 +361,88 @@ mod tests {
     #[test]
     fn run_passes_ai_failure_through() {
         let (_dir, store, ws, id) = setup("x");
-        let err = run_with(&store, &ws, &id, &ctx(), |_| {
+        let err = run_with(&store, &ws, &id, &ctx(), |_, _| {
             Err("Not logged in".to_string())
         })
         .unwrap_err();
         assert_eq!(err, "Not logged in");
+    }
+
+    fn dialogue_reply() -> serde_json::Value {
+        json!({"scenes": [
+            {"title": "Pembuka", "visual": "kelas", "lines": [
+                {"speaker": "narator", "text": "Di sebuah kelas."},
+                {"speaker": "Raka:", "text": "Halo semua!"},
+                {"speaker": "Ilsa", "text": "  Siapa kamu?  "},
+                {"speaker": "Raka", "text": "   "}
+            ]},
+            {"title": "Isi", "visual": "api", "lines": [
+                {"speaker": "Ilsa", "text": "Itu sihir?"},
+                {"speaker": "Marwa", "text": "Bukan."}
+            ]}
+        ]})
+    }
+
+    #[test]
+    fn a_conversation_gets_its_narration_from_the_lines() {
+        let scenes = parse_scenes(dialogue_reply()).unwrap();
+        assert_eq!(scenes[0].lines.len(), 3, "blank lines are dropped");
+        assert_eq!(scenes[0].lines[0].speaker, NARRATOR);
+        assert_eq!(scenes[0].lines[1].speaker, "Raka");
+        assert_eq!(scenes[0].narration, "Narator: Di sebuah kelas.\nRaka: Halo semua!\nIlsa: Siapa kamu?");
+        assert_eq!(speakers(&scenes), vec!["Raka", "Ilsa", "Marwa"]);
+    }
+
+    #[test]
+    fn a_scene_with_only_blank_lines_is_refused() {
+        let v = json!({"scenes": [{"title": "A", "visual": "v", "lines": [{"speaker": "A", "text": " "}]}]});
+        assert!(parse_scenes(v).unwrap_err().contains("kosong"));
+    }
+
+    #[test]
+    fn dialogue_workspace_asks_for_a_conversation_and_names_its_actors() {
+        let (_dir, store, ws, id) = setup("Jelaskan api");
+        let mut w = store.load_workspace(&ws).unwrap();
+        w.dialogue = true;
+        store.save_workspace(w).unwrap();
+        let raka = crate::model::Actor {
+            id: String::new(),
+            name: "Raka".into(),
+            appearance: "guru muda".into(),
+            personality: "sabar dan lucu".into(),
+            voice_id: String::new(),
+            voice_title: String::new(),
+        };
+        crate::actors::upsert(&store, &ws, raka).unwrap();
+        run_with(&store, &ws, &id, &ctx(), |input, dialogue| {
+            assert!(dialogue);
+            assert!(input.contains("PERCAKAPAN"));
+            assert!(input.contains("- Raka: sabar dan lucu"));
+            Ok(dialogue_reply())
+        })
+        .unwrap();
+        let saved: NarrationFile = Store::read_json(&store.project_dir(&ws, &id).unwrap().join(FILE)).unwrap();
+        assert_eq!(saved.scenes[1].lines[1].speaker, "Marwa");
+    }
+
+    #[test]
+    fn dialogue_workspace_refuses_a_plain_narration() {
+        let (_dir, store, ws, id) = setup("Jelaskan api");
+        let mut w = store.load_workspace(&ws).unwrap();
+        w.dialogue = true;
+        store.save_workspace(w).unwrap();
+        let err = run_with(&store, &ws, &id, &ctx(), |_, _| Ok(two_scenes())).unwrap_err();
+        assert!(err.contains("percakapan"), "got {err}");
+    }
+
+    #[test]
+    fn plain_workspace_keeps_the_old_input_and_schema() {
+        let (_dir, store, ws, id) = setup("Jelaskan api");
+        run_with(&store, &ws, &id, &ctx(), |input, dialogue| {
+            assert!(!dialogue);
+            assert!(!input.contains("PERCAKAPAN"));
+            Ok(two_scenes())
+        })
+        .unwrap();
     }
 }

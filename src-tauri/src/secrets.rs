@@ -3,6 +3,7 @@
 
 const SERVICE: &str = "sinibelajar";
 const FISH_USER: &str = "fish-audio";
+const GEMINI_USER: &str = "gemini";
 const YOUTUBE_ID_USER: &str = "youtube-client-id";
 const YOUTUBE_SECRET_USER: &str = "youtube-client-secret";
 const YOUTUBE_REFRESH_USER: &str = "youtube-refresh-token";
@@ -81,6 +82,20 @@ pub fn clear_lottiefiles_refresh_token() -> Result<(), String> {
 
 pub fn get_fish_key() -> Result<Option<String>, String> {
     get(SERVICE, FISH_USER)
+}
+
+/// The Gemini API key, for anime actor pictures (optional).
+pub fn set_gemini_key(key: &str) -> Result<(), String> {
+    set(SERVICE, GEMINI_USER, key)
+}
+
+pub fn get_gemini_key() -> Result<Option<String>, String> {
+    get(SERVICE, GEMINI_USER)
+}
+
+/// Forgets the Gemini key: actors are drawn by Claude again.
+pub fn clear_gemini_key() -> Result<(), String> {
+    delete(SERVICE, GEMINI_USER)
 }
 
 #[cfg(test)]

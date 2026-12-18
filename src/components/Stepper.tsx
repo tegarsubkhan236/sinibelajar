@@ -1,9 +1,9 @@
 import type { Step } from "../api";
 import { STEP_TITLES, type Cell } from "../lib/pipeline";
 
-const ORDER: Step[] = ["narration", "audio", "video", "combine", "caption", "upload"];
+const ORDER: Step[] = ["narration", "cast", "audio", "video", "combine", "caption", "upload"];
 
-/** Six steps in a row; the selected one is shown in the panel below it. */
+/** The steps in a row; the selected one is shown in the panel below it. */
 export function Stepper({
   cells,
   selected,

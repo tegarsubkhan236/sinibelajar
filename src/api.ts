@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Aspect = "16:9" | "9:16" | "1:1";
-export type Step = "narration" | "audio" | "video" | "combine" | "caption" | "upload";
+export type Step = "narration" | "cast" | "audio" | "video" | "combine" | "caption" | "upload";
 export type StepStatus = "empty" | "done" | "stale";
 
 export interface Workspace {
@@ -19,6 +19,45 @@ export interface Workspace {
   video_engine: "remotion" | "lemo";
   /** Lemo style slug, used when `video_engine` is `lemo`. */
   lemo_style: string;
+  /** The narration is a conversation between actors instead of one narrator. */
+  dialogue: boolean;
+}
+
+/** The speaker name of narrator lines in a conversation; it speaks with the workspace voice. */
+export const NARRATOR = "Narator";
+
+/** A character of the workspace: looks, voice and (after the actor step) a drawing. */
+export interface Actor {
+  id: string;
+  name: string;
+  appearance: string;
+  personality: string;
+  voice_id: string;
+  voice_title: string;
+}
+
+export interface ActorView {
+  actor: Actor;
+  /** Absolute path of the drawing's still, when there is one. */
+  still: string | null;
+  still_version: number | null;
+}
+
+export interface Line {
+  speaker: string;
+  text: string;
+}
+
+export interface LineTiming {
+  speaker: string;
+  start_secs: number;
+  end_secs: number;
+}
+
+/** Which actor plays each speaker of a project, plus notes from the last actor step. */
+export interface CastFile {
+  roles: { speaker: string; actor_id: string }[];
+  notes: string[];
 }
 
 export type LibraryState = "missing" | "ready" | "outdated";
@@ -71,11 +110,15 @@ export interface Scene {
   title: string;
   narration: string;
   visual: string;
+  /** The conversation of this scene, in speaking order; empty for a plain narration. */
+  lines?: Line[];
 }
 
 export interface AudioTrack {
   file: string;
   duration_secs: number;
+  /** When each speaker of a conversation scene talks. */
+  lines?: LineTiming[];
 }
 
 export interface ProjectView {
@@ -97,6 +140,7 @@ export interface ProjectView {
   video_engine: "remotion" | "lemo";
   /** The last Lemo run of this project, also a failed one. */
   lemo_run: LemoRun | null;
+  cast: CastFile;
 }
 
 export interface VideoStats {
@@ -175,6 +219,10 @@ export interface Settings {
   lemo_budget_usd: number;
   lemo_consent: boolean;
   has_fish_key: boolean;
+  /** Gemini image model for anime actors. */
+  gemini_image_model: string;
+  /** A Gemini key is saved: actors become anime pictures instead of Claude drawings. */
+  has_gemini_key: boolean;
 }
 
 export interface ToolStatus {
@@ -302,10 +350,10 @@ export interface LottieAssetEdit {
   licence_note: string;
 }
 
-export const STEPS: Step[] = ["narration", "audio", "video", "combine", "caption", "upload"];
+export const STEPS: Step[] = ["narration", "cast", "audio", "video", "combine", "caption", "upload"];
 
 /** Steps that the backend can run so far. Grows as each step is built. */
-export const IMPLEMENTED: Step[] = ["narration", "audio", "video", "combine", "caption", "upload"];
+export const IMPLEMENTED: Step[] = ["narration", "cast", "audio", "video", "combine", "caption", "upload"];
 
 export const api = {
   getYoutubeStatus: () => invoke<YoutubeStatus>("get_youtube_status"),
@@ -345,6 +393,15 @@ export const api = {
     invoke<CaptionFile>("save_caption", { workspace, project, caption }),
   listVoices: (query: string, language: string, page: number) =>
     invoke<VoicePage>("list_voices", { query, language, page }),
+  listActors: (workspace: string) => invoke<ActorView[]>("list_actors", { workspace }),
+  /** `project` set: a changed voice or look marks that project's later steps for a new run. */
+  saveActor: (workspace: string, actor: Actor, project: string | null = null) =>
+    invoke<ActorView[]>("save_actor", { workspace, actor, project }),
+  deleteActor: (workspace: string, id: string) => invoke<ActorView[]>("delete_actor", { workspace, id }),
+  redrawActor: (workspace: string, id: string, project: string | null = null) =>
+    invoke<ActorView[]>("redraw_actor", { workspace, id, project }),
+  setCastRole: (workspace: string, project: string, speaker: string, actor: string) =>
+    invoke<ProjectView>("set_cast_role", { workspace, project, speaker, actor }),
   listWorkspaces: () => invoke<Workspace[]>("list_workspaces"),
   saveWorkspace: (workspace: Workspace) =>
     invoke<Workspace>("save_workspace", { workspace }),
@@ -374,6 +431,9 @@ export const api = {
     lemo_budget_usd: number,
     lemo_consent: boolean,
     fish_key: string | null,
+    gemini_image_model: string,
+    gemini_key: string | null,
+    forget_gemini_key: boolean,
   ) =>
     invoke<void>("save_settings", {
       ttsModel: tts_model,
@@ -383,6 +443,9 @@ export const api = {
       lemoBudgetUsd: lemo_budget_usd,
       lemoConsent: lemo_consent,
       fishKey: fish_key,
+      geminiImageModel: gemini_image_model,
+      geminiKey: gemini_key,
+      forgetGeminiKey: forget_gemini_key,
     }),
   checkTools: () => invoke<ToolStatus[]>("check_tools"),
   getLemoStatus: () => invoke<LemoStatus>("get_lemo_status"),

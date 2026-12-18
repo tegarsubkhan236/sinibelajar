@@ -863,6 +863,7 @@ if (mode === 'success') {
             scenes: &scenes,
             size: (1280, 720),
             film_name: film,
+            actors: &[],
         });
         let req = Request {
             home: &home,

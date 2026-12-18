@@ -13,6 +13,7 @@ import {
 } from "../api";
 import type { Go, StartJob } from "../App";
 import { CaptionEditor } from "../components/CaptionEditor";
+import { CastPanel, speakersOf } from "../components/CastPanel";
 import { LemoConfirm } from "../components/LemoConfirm";
 import { StepCard } from "../components/StepCard";
 import { Stepper } from "../components/Stepper";
@@ -26,9 +27,15 @@ const COPY: Record<Step, { title: string; hint: string; run: string; rerun: stri
     run: "Buat narasi",
     rerun: "Buat ulang narasi",
   },
+  cast: {
+    title: "Aktor",
+    hint: "Setiap tokoh di percakapan diperankan satu aktor: yang namanya sudah ada di workspace dipakai lagi, yang belum dibuat otomatis lengkap dengan ilustrasinya. Ganti aktor, pilih suara, atau minta gambar ulang di bawah.",
+    run: "Buat aktor",
+    rerun: "Perbarui aktor",
+  },
   audio: {
     title: "Suara",
-    hint: "Setiap adegan dibacakan oleh Fish Audio.",
+    hint: "Setiap adegan dibacakan oleh Fish Audio. Di percakapan, tiap baris memakai suara aktornya.",
     run: "Buat suara",
     rerun: "Buat ulang suara",
   },
@@ -59,7 +66,7 @@ const COPY: Record<Step, { title: string; hint: string; run: string; rerun: stri
 };
 
 /** Steps that "Jalankan semua" goes through. Upload stays a deliberate click. */
-const AUTO: Step[] = ["narration", "audio", "video", "combine", "caption"];
+const AUTO: Step[] = ["narration", "cast", "audio", "video", "combine", "caption"];
 
 interface Props {
   ws: string;
@@ -135,7 +142,7 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
   function autoSteps(v: ProjectView): Step[] {
     if (v.video_engine !== "lemo") return AUTO;
     // A Lemo film has no voice, so no audio and no combine step either.
-    return v.project.steps.video.status !== "done" ? ["narration"] : ["narration", "caption"];
+    return v.project.steps.video.status !== "done" ? ["narration", "cast"] : ["narration", "cast", "caption"];
   }
 
   // "Jalankan semua": each time the project reloads after a step, start the next one that is
@@ -261,7 +268,7 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
 
       {autoSteps(view).some((s) => project.steps[s].status !== "done") && (
         <p className="muted chain-note">
-          "Jalankan semua": narasi sampai caption berurutan tanpa menunggu. Berhenti bila ada langkah
+          "Jalankan semua": narasi, aktor, sampai caption berurutan tanpa menunggu. Berhenti bila ada langkah
           gagal. Unggah tetap Anda tekan sendiri.
           {isLemo &&
             " Mesin Lemo tidak memakai suara, jadi langkah suara dan gabung dilewati. Video Lemo dijalankan sendiri (mahal dan lama); antrean berhenti sebelum video yang belum dibuat atau sudah usang."}
@@ -327,6 +334,17 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
                   Tidak dipakai: mesin Lemo membuat video tanpa suara, jadi suara tidak dibuat dan
                   tidak digabung. Teks narasi tampil di layar.
                 </p>
+              )}
+              {step === "cast" && view.scenes.length > 0 && (
+                <CastPanel
+                  ws={ws}
+                  id={id}
+                  view={view}
+                  voiceless={isLemo}
+                  busy={busy}
+                  tick={tick}
+                  onView={setView}
+                />
               )}
               {step === "audio" && view.audio.length > 0 && (
                 <ol className="tracks" aria-label="Suara per adegan">
@@ -403,7 +421,18 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
                       {scenes.map((s, n) => (
                         <li key={n}>
                           <h4>{s.title || `Adegan ${n + 1}`}</h4>
-                          <p>{s.narration}</p>
+                          {s.lines && s.lines.length > 0 ? (
+                            <dl className="dialogue">
+                              {s.lines.map((l, k) => (
+                                <div key={k} className="dialogue-line">
+                                  <dt>{l.speaker}</dt>
+                                  <dd>{l.text}</dd>
+                                </div>
+                              ))}
+                            </dl>
+                          ) : (
+                            <p>{s.narration}</p>
+                          )}
                           <p className="scene-visual">Visual: {s.visual}</p>
                         </li>
                       ))}
@@ -478,6 +507,12 @@ export function ProjectPage({ ws, id, job, tick, startJob }: Props) {
             </dd>
             <dt>Adegan</dt>
             <dd>{scenes.length > 0 ? scenes.length : "Belum ada"}</dd>
+            {speakersOf(scenes).length > 0 && (
+              <>
+                <dt>Tokoh</dt>
+                <dd>{speakersOf(scenes).join(", ")}</dd>
+              </>
+            )}
           </dl>
         </aside>
       </div>

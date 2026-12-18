@@ -490,6 +490,14 @@ pub fn run_video(
     } else {
         project.prompt.as_str()
     };
+    let actors: Vec<(String, String)> = if file.scenes.iter().any(|s| !s.lines.is_empty()) {
+        crate::cast::castings(store, ws, id)?
+            .into_iter()
+            .map(|c| (c.speaker, c.actor.appearance))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let prompt = lemo_prompt::build(&PromptInput {
         style: &workspace.lemo_style,
         topic,
@@ -498,6 +506,7 @@ pub fn run_video(
         scenes: &shown,
         size,
         film_name: &name,
+        actors: &actors,
     });
 
     let request = Request {
@@ -841,6 +850,7 @@ mod tests {
             animation_style: "custom".to_string(),
             video_engine: "lemo".to_string(),
             lemo_style: "whiteboard".to_string(),
+            dialogue: false,
         }
     }
 
@@ -934,6 +944,7 @@ mod tests {
                 title: format!("T{i}"),
                 narration: format!("Kalimat nomor {i}."),
                 visual: String::new(),
+                lines: Vec::new(),
             })
             .collect();
         Store::write_json(

@@ -213,6 +213,7 @@ mod tests {
                 animation_style: "custom".to_string(),
                 video_engine: "remotion".to_string(),
                 lemo_style: String::new(),
+                dialogue: false,
             })
             .unwrap();
         for (name, video_id, uploaded_at) in uploads {

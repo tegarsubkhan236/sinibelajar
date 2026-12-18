@@ -1,9 +1,13 @@
+mod actors;
+mod anime;
 mod caption;
+mod cast;
 mod claude;
 mod combine;
 mod commands;
 mod export;
 mod fish;
+mod gemini;
 mod jobs;
 mod learn;
 mod lemo;
@@ -89,6 +93,11 @@ pub fn run() {
             commands::update_lottie_asset,
             commands::remove_lottie_asset,
             commands::preview_lottie_asset,
+            commands::list_actors,
+            commands::save_actor,
+            commands::delete_actor,
+            commands::redraw_actor,
+            commands::set_cast_role,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

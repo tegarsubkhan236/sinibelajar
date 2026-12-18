@@ -142,6 +142,7 @@ mod tests {
                 animation_style: "custom".to_string(),
                 video_engine: "remotion".to_string(),
                 lemo_style: String::new(),
+                dialogue: false,
             })
             .unwrap();
         let mut cache = Cache {

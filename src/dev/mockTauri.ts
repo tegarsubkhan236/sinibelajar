@@ -249,6 +249,17 @@ export function installMock(scenario: Scenario): void {
         return scenario === "empty" ? { fetched_at: null, rows: [] } : CHANNEL;
       case "get_learning":
         return { enabled: true, measured: 2, needed: 3, examples: [], kids_measured: 1, kids_examples: [] };
+      case "save_upload_options":
+        return args.options;
+      case "list_youtube_playlists":
+        return {
+          can_add: true,
+          playlists: [
+            { id: "PLsains", title: "Belajar Sains", privacy: "public", count: 12 },
+            { id: "PLshorts", title: "Shorts IPA", privacy: "public", count: 30 },
+            { id: "PLdraf", title: "Draf", privacy: "private", count: 2 },
+          ],
+        };
       case "set_project_audience": {
         const found = (PROJECTS[args.workspace as string] ?? []).find((p) => p.id === args.project);
         if (!found) throw "Project tidak ditemukan";
@@ -289,17 +300,6 @@ export function installMock(scenario: Scenario): void {
         if (!found) throw "Project tidak ditemukan";
         return view(found);
       }
-      case "save_upload_options":
-        return args.options;
-      case "list_youtube_playlists":
-        return {
-          can_add: true,
-          playlists: [
-            { id: "PLsains", title: "Belajar Sains", privacy: "public", count: 12 },
-            { id: "PLshorts", title: "Shorts IPA", privacy: "public", count: 30 },
-            { id: "PLdraf", title: "Draf", privacy: "private", count: 2 },
-          ],
-        };
       case "delete_workspace":
       case "delete_project":
         return null;

@@ -81,6 +81,7 @@ pub fn run() {
             commands::upload_thumbnail,
             commands::remove_own_thumbnail,
             commands::set_cast_role,
+            commands::set_narration_style,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

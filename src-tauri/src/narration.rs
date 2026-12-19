@@ -2,7 +2,7 @@
 
 use crate::claude;
 use crate::jobs::JobCtx;
-use crate::model::{Actor, Line, NARRATOR, Scene, Workspace};
+use crate::model::{Actor, Aspect, Line, NARRATOR, NarrationStyle, Scene, Workspace};
 use crate::store::Store;
 use crate::styles;
 use serde::{Deserialize, Serialize};
@@ -41,7 +41,11 @@ pub fn dialogue_block(actors: &[Actor]) -> String {
              nama yang persis sama dan sesuai kepribadiannya; tokoh baru boleh ditambahkan:",
         );
         for a in actors {
-            let about = if a.personality.is_empty() { &a.appearance } else { &a.personality };
+            let about = if a.personality.is_empty() {
+                &a.appearance
+            } else {
+                &a.personality
+            };
             block.push_str(&format!("\n- {}: {}", a.name, about.replace('\n', " ")));
         }
     }
@@ -53,12 +57,52 @@ pub struct NarrationFile {
     pub scenes: Vec<Scene>,
 }
 
+/// The "Cerita santai" narration style, picked per project: modeled on 3D explainer Shorts
+/// such as "bikin kost 500 pintu": a hook, "kamu" doing the work, a chain of problem then fix,
+/// very short spoken sentences for the word-by-word captions, and a big finish with one
+/// question. The workspace's own narration rules come after it and win where they disagree.
+pub const GAYA_CERITA: &str = "GAYA BERCERITA (dipilih untuk project ini; bila bertentangan, ATURAN \
+NARASI di bawah yang dipakai):\n\
+- Kalimat pertama adalah kail: tantangan atau angka besar yang bikin penasaran, langsung ke \
+inti. Contoh: \"Bikin kost 500 kamar. Cara paling gampang?\" Tanpa salam, tanpa \"halo \
+teman-teman\", tanpa \"di video ini kita akan\".\n\
+- Penonton jadi pelakunya: sapa dengan \"kamu\" (\"Jadi kamu tanam tiang pancang.\"). Bila topiknya \
+bukan membangun sesuatu, tetap ceritakan sebagai proses yang dijalani atau dibuat tahap demi tahap.\n\
+- Alurnya rantai masalah lalu solusi: cara paling gampang dulu, lalu \"Tapi ...\" masalahnya \
+(\"Kalau cuma ditanam, miring.\"), lalu \"Jadi ...\", \"Terus ...\", \"Baru ...\" solusinya. Tiap \
+solusi memunculkan masalah berikutnya sampai hasilnya jadi.\n\
+- Bahasa lisan santai sehari-hari, seperti ngobrol (boleh \"bikin\", \"ngelilingin\", \
+\"disembunyiin\", \"nggak\"). Istilah teknis tetap disebut dengan benar dan langsung dijelaskan \
+dalam beberapa kata.\n\
+- Kalimat sangat pendek, kebanyakan 2 sampai 8 kata, satu gagasan per kalimat. Potongan kalimat \
+boleh (\"Gerah.\" \"Ratusan ton.\"). Hindari kalimat panjang dan anak kalimat bertumpuk, karena \
+teksnya muncul kata demi kata di layar. Pakai titik dan tanda tanya supaya jeda suaranya wajar.\n\
+- Isi dengan detail konkret yang bisa digambar dan angka yang masuk akal (jumlah, ukuran, berat), \
+bukan penjelasan umum.\n\
+- Satu tahap per adegan, 1 sampai 5 kalimat, dan kolom \"visual\" menunjukkan tahap itu di dunia 3D.\n\
+- Tutup dengan hasil akhir yang besar (\"Selamat. Kost 500 pintu. Paling mewah sekota!\") lalu \
+satu pertanyaan pendek ke penonton (\"Apa lagi?\") supaya mereka berkomentar.";
+
+/// Shorts are watched to the end only when they stay short.
+pub const PANJANG_SHORTS: &str = "Video ini Shorts vertikal 9:16: total narasi paling lama 3 menit \
+(paling banyak sekitar 400 kata), lebih pendek lebih baik.";
+
 /// The text sent to the AI. User text is copied verbatim.
-pub fn build_input(w: &Workspace, prompt: &str) -> String {
+pub fn build_input(w: &Workspace, prompt: &str, gaya: NarrationStyle) -> String {
     // The writer learns which look the scene descriptions are for (no "foto" in a 3D video).
     let style = format!("\nGaya animasi: {} - {}", styles::NAME, styles::SUMMARY);
+    // A conversation keeps its own form (dialogue_block); the storytelling style is for one narrator.
+    let mut telling = String::new();
+    if !w.dialogue && gaya == NarrationStyle::Cerita {
+        telling.push_str(GAYA_CERITA);
+        if w.aspect == Aspect::Portrait {
+            telling.push('\n');
+            telling.push_str(PANJANG_SHORTS);
+        }
+        telling.push_str("\n\n");
+    }
     format!(
-        "Bahasa narasi: {}\n\nATURAN NARASI:\n{}\n\nATURAN VISUAL (untuk kolom \"visual\"):\n{}{style}\n\nPERMINTAAN:\n{}\n",
+        "Bahasa narasi: {}\n\n{telling}ATURAN NARASI:\n{}\n\nATURAN VISUAL (untuk kolom \"visual\"):\n{}{style}\n\nPERMINTAAN:\n{}\n",
         w.language, w.narration_rules, w.visual_rules, prompt
     )
 }
@@ -137,7 +181,8 @@ fn with_blank_narration(list: &Value) -> Value {
     if let Some(items) = list.as_array_mut() {
         for item in items {
             if let Some(obj) = item.as_object_mut() {
-                obj.entry("narration").or_insert(Value::String(String::new()));
+                obj.entry("narration")
+                    .or_insert(Value::String(String::new()));
             }
         }
     }
@@ -160,7 +205,7 @@ pub fn run_with(
     }
 
     (ctx.progress)(0.05, "Meminta narasi dari Claude…");
-    let mut input = build_input(&workspace, &project.prompt);
+    let mut input = build_input(&workspace, &project.prompt, project.narration_style);
     if workspace.dialogue {
         input.push_str(&dialogue_block(&crate::actors::load(store, ws)?));
     }
@@ -269,7 +314,11 @@ mod tests {
     #[test]
     fn build_input_keeps_text_verbatim() {
         let rules = "Jangan pakai \"kutip\"\n`kode` %PATH% $(x) 'a' \\n";
-        let input = build_input(&workspace(rules), "Jelaskan \"sel\"\ndan `atom`");
+        let input = build_input(
+            &workspace(rules),
+            "Jelaskan \"sel\"\ndan `atom`",
+            NarrationStyle::Biasa,
+        );
         assert!(input.contains(rules), "rules changed: {input}");
         assert!(input.contains("Jelaskan \"sel\"\ndan `atom`"));
         assert!(input.contains("Indonesia"));
@@ -278,12 +327,76 @@ mod tests {
 
     #[test]
     fn narration_input_mentions_the_3d_style() {
-        let input = build_input(&workspace("aturan"), "minta");
+        let input = build_input(&workspace("aturan"), "minta", NarrationStyle::Biasa);
         assert!(input.contains(&format!(
             "Gaya animasi: {} - {}",
             crate::styles::NAME,
             crate::styles::SUMMARY
         )));
+    }
+
+    #[test]
+    fn plain_narration_asks_for_the_storytelling_style_before_the_user_rules() {
+        let input = build_input(
+            &workspace("Penonton anak SMA"),
+            "Bikin bendungan",
+            NarrationStyle::Cerita,
+        );
+        let style = input.find(GAYA_CERITA).expect("style block missing");
+        let rules = input.find("ATURAN NARASI:\nPenonton anak SMA").unwrap();
+        assert!(
+            style < rules,
+            "user rules must come after the app's style: {input}"
+        );
+        assert!(input.contains("\"kamu\""));
+        assert!(input.contains("kail"));
+    }
+
+    #[test]
+    fn the_usual_style_keeps_the_input_as_before() {
+        let mut w = workspace("aturan");
+        w.aspect = Aspect::Portrait;
+        let input = build_input(&w, "minta", NarrationStyle::Biasa);
+        assert!(!input.contains("GAYA BERCERITA"));
+        assert!(!input.contains(PANJANG_SHORTS));
+        assert!(input.starts_with("Bahasa narasi: Indonesia\n\nATURAN NARASI:\naturan"));
+    }
+
+    #[test]
+    fn run_uses_the_style_picked_for_the_project() {
+        let (_dir, store, ws, id) = setup("Bikin bendungan");
+        let mut p = store.load_project(&ws, &id).unwrap();
+        assert_eq!(p.narration_style, NarrationStyle::Biasa);
+        run_with(&store, &ws, &id, &ctx(), |input, _| {
+            assert!(!input.contains("GAYA BERCERITA"));
+            Ok(two_scenes())
+        })
+        .unwrap();
+        p.narration_style = NarrationStyle::Cerita;
+        store.save_project(&ws, &p).unwrap();
+        run_with(&store, &ws, &id, &ctx(), |input, _| {
+            assert!(input.contains(GAYA_CERITA));
+            Ok(two_scenes())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn only_shorts_get_the_three_minute_limit() {
+        let mut w = workspace("aturan");
+        assert!(!build_input(&w, "minta", NarrationStyle::Cerita).contains(PANJANG_SHORTS));
+        w.aspect = Aspect::Portrait;
+        assert!(build_input(&w, "minta", NarrationStyle::Cerita).contains(PANJANG_SHORTS));
+    }
+
+    #[test]
+    fn a_conversation_keeps_its_own_form_without_the_storytelling_style() {
+        let mut w = workspace("aturan");
+        w.dialogue = true;
+        w.aspect = Aspect::Portrait;
+        let input = build_input(&w, "minta", NarrationStyle::Cerita);
+        assert!(!input.contains("GAYA BERCERITA"));
+        assert!(!input.contains(PANJANG_SHORTS));
     }
 
     #[test]
@@ -380,7 +493,10 @@ mod tests {
         assert_eq!(scenes[0].lines.len(), 3, "blank lines are dropped");
         assert_eq!(scenes[0].lines[0].speaker, NARRATOR);
         assert_eq!(scenes[0].lines[1].speaker, "Raka");
-        assert_eq!(scenes[0].narration, "Narator: Di sebuah kelas.\nRaka: Halo semua!\nIlsa: Siapa kamu?");
+        assert_eq!(
+            scenes[0].narration,
+            "Narator: Di sebuah kelas.\nRaka: Halo semua!\nIlsa: Siapa kamu?"
+        );
         assert_eq!(speakers(&scenes), vec!["Raka", "Ilsa", "Marwa"]);
     }
 
@@ -412,7 +528,8 @@ mod tests {
             Ok(dialogue_reply())
         })
         .unwrap();
-        let saved: NarrationFile = Store::read_json(&store.project_dir(&ws, &id).unwrap().join(FILE)).unwrap();
+        let saved: NarrationFile =
+            Store::read_json(&store.project_dir(&ws, &id).unwrap().join(FILE)).unwrap();
         assert_eq!(saved.scenes[1].lines[1].speaker, "Marwa");
     }
 

@@ -604,9 +604,6 @@ pub fn run_with(
         .ok_or("Caption yang dipilih tidak ditemukan.")?;
     check_text(option)?;
     let for_kids = store.load_project(ws, id)?.for_kids;
-    if for_kids {
-        crate::kids::check_upload(&option.title, &option.description)?;
-    }
     let opts = load_options(&dir);
     validate_options(&opts, now)?;
 
@@ -1225,28 +1222,6 @@ mod tests {
         let meta = st.metadata.lock().unwrap().clone().unwrap();
         assert_eq!(meta["status"]["selfDeclaredMadeForKids"], true);
         assert!(load_result(&pdir).unwrap().made_for_kids);
-    }
-
-    #[test]
-    fn a_kids_video_with_a_link_in_its_description_is_not_sent() {
-        let (_dir, store, ws, id) = project();
-        make_for_kids(&store, &ws, &id);
-        let pdir = store.project_dir(&ws, &id).unwrap();
-        big_file(&pdir, 1000);
-        let mut o = option();
-        o.description = "Mainkan juga di www.contoh-game.com".to_string();
-        Store::write_json(
-            &pdir.join(caption::FILE),
-            &CaptionFile {
-                options: vec![o],
-                chosen: 0,
-            },
-        )
-        .unwrap();
-        let st = state(vec![]);
-        let err = go(&store, &ws, &id, &pretend_youtube(st.clone())).unwrap_err();
-        assert!(err.contains("tautan"), "{err}");
-        assert!(st.metadata.lock().unwrap().is_none(), "nothing sent");
     }
 
     #[test]

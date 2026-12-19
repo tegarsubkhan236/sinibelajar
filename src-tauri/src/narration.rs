@@ -55,9 +55,6 @@ pub fn dialogue_block(actors: &[Actor]) -> String {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NarrationFile {
     pub scenes: Vec<Scene>,
-    /// Set when the narration is a kids song (the scenes are its parts).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub song: Option<crate::song::SongInfo>,
 }
 
 /// The "Cerita santai" narration style, picked per project: modeled on 3D explainer Shorts
@@ -208,13 +205,7 @@ pub fn run_with(
     }
 
     (ctx.progress)(0.05, "Meminta narasi dari Claude…");
-    // A kids project writes a song (song.rs); the storytelling style is never for it.
-    let gaya = if project.for_kids {
-        NarrationStyle::Biasa
-    } else {
-        project.narration_style
-    };
-    let mut input = build_input(&workspace, &project.prompt, gaya);
+    let mut input = build_input(&workspace, &project.prompt, project.narration_style);
     if workspace.dialogue {
         input.push_str(&dialogue_block(&crate::actors::load(store, ws)?));
     }
@@ -234,7 +225,7 @@ pub fn run_with(
 
     (ctx.progress)(0.95, "Menyimpan narasi");
     let path = store.project_dir(ws, id)?.join(FILE);
-    Store::write_json(&path, &NarrationFile { scenes, song: None })?;
+    Store::write_json(&path, &NarrationFile { scenes })?;
     (ctx.progress)(1.0, "Narasi selesai");
     Ok(())
 }
@@ -385,20 +376,6 @@ mod tests {
         store.save_project(&ws, &p).unwrap();
         run_with(&store, &ws, &id, &ctx(), |input, _| {
             assert!(input.contains(GAYA_CERITA));
-            Ok(two_scenes())
-        })
-        .unwrap();
-    }
-
-    #[test]
-    fn a_kids_project_never_gets_the_storytelling_style() {
-        let (_dir, store, ws, id) = setup("Lagu berhitung");
-        let mut p = store.load_project(&ws, &id).unwrap();
-        p.narration_style = NarrationStyle::Cerita;
-        p.for_kids = true;
-        store.save_project(&ws, &p).unwrap();
-        run_with(&store, &ws, &id, &ctx(), |input, _| {
-            assert!(!input.contains("GAYA BERCERITA"));
             Ok(two_scenes())
         })
         .unwrap();

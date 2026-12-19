@@ -84,16 +84,7 @@ fn clean(mut o: CaptionOption) -> CaptionOption {
 
 /// Cleans every option and rejects the ones YouTube would refuse or that are empty.
 /// The message says what to fix, so it can be sent back to the AI.
-#[cfg(test)]
 pub fn validate(options: Vec<CaptionOption>) -> Result<Vec<CaptionOption>, String> {
-    validate_for(options, false)
-}
-
-/// [`validate`], plus the rules for a video made for kids (no links, no shouting titles).
-pub fn validate_for(
-    options: Vec<CaptionOption>,
-    for_kids: bool,
-) -> Result<Vec<CaptionOption>, String> {
     if options.is_empty() {
         return Err("Tidak ada pilihan caption.".to_string());
     }
@@ -120,9 +111,6 @@ pub fn validate_for(
         }
         if o.hashtags.is_empty() {
             return Err(format!("Pilihan {n}: tidak ada hashtag yang valid."));
-        }
-        if for_kids {
-            crate::kids::check_caption(n, &o.title, &o.hook, &o.description)?;
         }
     }
     Ok(options)
@@ -207,18 +195,15 @@ pub fn run_with(
                 "Memperbaiki caption…"
             },
         );
-        let mut input = build_input(
+        let input = build_input(
             &workspace,
             &project.name,
             &narration.scenes,
             total_secs,
             previous.as_deref(),
         );
-        if project.for_kids {
-            input.push_str(crate::kids::CAPTION);
-        }
         let reply = ask(&input)?;
-        match parse_options(&reply).and_then(|o| validate_for(o, project.for_kids)) {
+        match parse_options(&reply).and_then(validate) {
             Ok(options) => {
                 Store::write_json(&dir.join(FILE), &CaptionFile { options, chosen: 0 })?;
                 (ctx.progress)(1.0, "Caption selesai");
@@ -301,14 +286,12 @@ mod tests {
                 narration: "Tumbuhan butuh air.".to_string(),
                 visual: "v".to_string(),
                 lines: Vec::new(),
-                sung: false,
             },
             Scene {
                 title: "Hasil".to_string(),
                 narration: "Lalu menjadi gula.".to_string(),
                 visual: "v".to_string(),
                 lines: Vec::new(),
-                sung: false,
             },
         ]
     }
@@ -425,10 +408,7 @@ mod tests {
             let pdir = store.project_dir(&ws.id, &p.id).unwrap();
             Store::write_json(
                 &pdir.join(narration::FILE),
-                &NarrationFile {
-                    scenes: scenes(),
-                    song: None,
-                },
+                &NarrationFile { scenes: scenes() },
             )
             .unwrap();
         }
@@ -492,44 +472,6 @@ mod tests {
         assert!(err.contains("tiga kali"), "{err}");
         let kept: CaptionFile = Store::read_json(&pdir.join(FILE)).unwrap();
         assert_eq!(kept, old);
-    }
-
-    #[test]
-    fn a_kids_project_gets_the_kids_rules_and_links_are_sent_back() {
-        let (_dir, store, ws, id) = setup(true);
-        let mut p = store.load_project(&ws, &id).unwrap();
-        p.for_kids = true;
-        store.save_project(&ws, &p).unwrap();
-        let inputs = RefCell::new(Vec::new());
-        run_with(&store, &ws, &id, &ctx(), |input| {
-            inputs.borrow_mut().push(input.to_string());
-            Ok(if inputs.borrow().len() == 1 {
-                let mut bad = good_reply();
-                bad["options"][1]["description"] = json!("Info lengkap di www.contoh.com");
-                bad
-            } else {
-                good_reply()
-            })
-        })
-        .unwrap();
-        let inputs = inputs.borrow();
-        assert!(inputs[0].contains(crate::kids::CAPTION));
-        assert!(
-            inputs[1].contains("Pilihan 2") && inputs[1].contains("tautan"),
-            "{}",
-            inputs[1]
-        );
-
-        // The same links are fine for a regular video.
-        let ok = validate_for(
-            serde_json::from_value(json!([{
-                "style": "x", "title": "Judul", "hook": "h",
-                "description": "lihat www.contoh.com", "hashtags": ["#a"]
-            }]))
-            .unwrap(),
-            false,
-        );
-        assert!(ok.is_ok());
     }
 
     #[test]

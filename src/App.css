@@ -1552,39 +1552,3 @@ label.btn.disabled {
 .kids {
   margin: 0 0 12px;
 }
-
-/* The kids song: lyrics to copy, the uploaded song and when each part starts. */
-.song-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 12px;
-}
-
-.song-upload {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.song-starts {
-  list-style: none;
-  padding: 0;
-  margin: 0 0 8px;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 0 16px;
-}
-
-.field-inline input {
-  max-width: 120px;
-}
-
-.lyrics {
-  line-height: 1.6;
-}
-
-.song-title {
-  margin: 0 0 8px;
-}

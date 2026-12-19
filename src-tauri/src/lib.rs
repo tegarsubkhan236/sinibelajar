@@ -8,7 +8,6 @@ mod commands;
 mod export;
 mod fish;
 mod jobs;
-mod kids;
 mod learn;
 mod model;
 mod narration;
@@ -18,7 +17,6 @@ mod render;
 mod scenes;
 mod secrets;
 mod settings;
-mod song;
 mod stats;
 mod store;
 mod styles;
@@ -66,8 +64,6 @@ pub fn run() {
             commands::save_caption,
             commands::save_upload_options,
             commands::set_project_audience,
-            commands::upload_song,
-            commands::save_song_timing,
             commands::list_channel_videos,
             commands::get_learning,
             commands::export_package,

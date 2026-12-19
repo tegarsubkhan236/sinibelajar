@@ -28,16 +28,25 @@ pub struct Learning {
     pub measured: usize,
     pub needed: usize,
     pub examples: Vec<Example>,
+    /// The same for kids videos, which learn only from each other.
+    pub kids_measured: usize,
+    pub kids_examples: Vec<Example>,
 }
 
 /// The best videos by views, or none while there are fewer than [`MIN_MEASURED`] with numbers.
-/// Videos YouTube did not return and videos nobody has watched are left out.
-pub fn top_examples(store: &Store, cache: &Cache) -> Result<(usize, Vec<Example>), String> {
+/// Videos YouTube did not return and videos nobody has watched are left out. Kids videos
+/// learn only from kids videos and regular ones only from regular ones: the two audiences
+/// watch for different reasons.
+pub fn top_examples(
+    store: &Store,
+    cache: &Cache,
+    for_kids: bool,
+) -> Result<(usize, Vec<Example>), String> {
     let report = stats::report(store, cache)?;
     let mut measured: Vec<_> = report
         .rows
         .into_iter()
-        .filter(|r| !r.missing && r.stats.is_some())
+        .filter(|r| r.made_for_kids == for_kids && !r.missing && r.stats.is_some())
         .collect();
     let count = measured.len();
     if count < MIN_MEASURED {
@@ -126,6 +135,7 @@ mod tests {
     }
 
     /// One project per `(name, views)`; the cache gets the views, `None` means no numbers.
+    /// A name that starts with "anak" was uploaded as made for kids.
     fn lib(videos: &[(&str, Option<u64>)]) -> Lib {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("library"));
@@ -160,6 +170,7 @@ mod tests {
                     publish_at: None,
                     uploaded_at: 1,
                     thumbnail_note: None,
+                    made_for_kids: name.starts_with("anak"),
                 },
             )
             .unwrap();
@@ -199,7 +210,7 @@ mod tests {
     #[test]
     fn too_few_measured_videos_teach_nothing() {
         let l = lib(&[("a", Some(100)), ("b", Some(5)), ("c", None)]);
-        let (n, ex) = top_examples(&l.store, &l.cache).unwrap();
+        let (n, ex) = top_examples(&l.store, &l.cache, false).unwrap();
         assert_eq!(n, 2);
         assert!(ex.is_empty());
         assert_eq!(caption_section(&ex), "");
@@ -215,7 +226,7 @@ mod tests {
             ("d", Some(300)),
             ("e", Some(0)),
         ]);
-        let (n, ex) = top_examples(&l.store, &l.cache).unwrap();
+        let (n, ex) = top_examples(&l.store, &l.cache, false).unwrap();
         assert_eq!(n, 5);
         let titles: Vec<_> = ex.iter().map(|e| e.title.as_str()).collect();
         assert_eq!(titles, ["Judul b", "Judul d", "Judul c"]);
@@ -226,7 +237,7 @@ mod tests {
     #[test]
     fn sections_name_the_winners_and_keep_the_users_rules_first() {
         let l = lib(&[("a", Some(10)), ("b", Some(900)), ("c", Some(50))]);
-        let (_, ex) = top_examples(&l.store, &l.cache).unwrap();
+        let (_, ex) = top_examples(&l.store, &l.cache, false).unwrap();
         let cap = caption_section(&ex);
         assert!(cap.contains("1. Judul: Judul b (900 tayangan)"));
         assert!(cap.contains("Hook: Hook b"));
@@ -240,8 +251,26 @@ mod tests {
     fn a_video_missing_on_youtube_is_not_counted() {
         let mut l = lib(&[("a", Some(10)), ("b", Some(900)), ("c", Some(50))]);
         l.cache.videos.remove("id-b");
-        let (n, ex) = top_examples(&l.store, &l.cache).unwrap();
+        let (n, ex) = top_examples(&l.store, &l.cache, false).unwrap();
         assert_eq!(n, 2);
+        assert!(ex.is_empty());
+    }
+
+    #[test]
+    fn kids_videos_and_regular_videos_learn_only_from_their_own_kind() {
+        let l = lib(&[
+            ("a", Some(10)),
+            ("b", Some(900)),
+            ("c", Some(50)),
+            ("anak1", Some(5000)),
+            ("anak2", Some(70)),
+        ]);
+        let (n, ex) = top_examples(&l.store, &l.cache, false).unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(ex[0].title, "Judul b");
+        assert!(ex.iter().all(|e| !e.title.contains("anak")));
+        let (n, ex) = top_examples(&l.store, &l.cache, true).unwrap();
+        assert_eq!(n, 2, "two kids videos are too few");
         assert!(ex.is_empty());
     }
 }

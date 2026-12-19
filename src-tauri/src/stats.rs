@@ -47,6 +47,8 @@ pub struct Row {
     pub stats: Option<Stats>,
     /// The last refresh did not find it: deleted on YouTube, or not visible to this login.
     pub missing: bool,
+    /// Uploaded as made for kids (YouTube Kids).
+    pub made_for_kids: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -139,6 +141,7 @@ pub fn report(store: &Store, cache: &Cache) -> Result<Report, String> {
                 title: up.title,
                 uploaded_at: up.uploaded_at,
                 publish_at: up.publish_at,
+                made_for_kids: up.made_for_kids,
             });
         }
     }
@@ -227,6 +230,7 @@ mod tests {
                         publish_at: None,
                         uploaded_at: *uploaded_at,
                         thumbnail_note: None,
+                        made_for_kids: false,
                     },
                 )
                 .unwrap();

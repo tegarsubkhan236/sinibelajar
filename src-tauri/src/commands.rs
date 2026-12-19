@@ -47,6 +47,8 @@ pub struct ProjectView {
     pub cast: crate::cast::CastFile,
     /// Where the thumbnail comes from and its text.
     pub thumbnail: ThumbnailView,
+    /// The kids song (lyrics, style and the uploaded file); `None` for a narration.
+    pub song: Option<crate::song::SongView>,
 }
 
 /// The thumbnail of a project, as the app shows it.
@@ -220,6 +222,7 @@ pub fn project_view(store: &Store, ws: &str, id: &str) -> Result<ProjectView, St
                 .map(|w| w.aspect)
                 .unwrap_or(crate::model::Aspect::Landscape),
         ),
+        song: crate::song::view(&dir),
     })
 }
 
@@ -252,7 +255,15 @@ pub fn finish_step(
 ) -> Result<Project, String> {
     let mut project = store.load_project(ws, id)?;
     match result {
-        Ok(()) => pipeline::succeed(&mut project.steps, step),
+        Ok(()) => {
+            pipeline::succeed(&mut project.steps, step);
+            // The audience the text was written for (the switch is locked while a job runs).
+            match step {
+                Step::Narration => project.narration_for_kids = Some(project.for_kids),
+                Step::Caption => project.caption_for_kids = Some(project.for_kids),
+                _ => {}
+            }
+        }
         Err(message) => pipeline::fail(&mut project.steps, step, message),
     }
     store.save_project(ws, &project)?;
@@ -440,6 +451,87 @@ pub async fn list_voices(
         .map_err(|e| e.to_string())?
 }
 
+/// Marks the project as made for kids or not. Nothing is thrown away: the next narration,
+/// caption and video use the new audience, and the upload declares it.
+pub fn set_audience(store: &Store, ws: &str, id: &str, for_kids: bool) -> Result<Project, String> {
+    let mut project = store.load_project(ws, id)?;
+    project.for_kids = for_kids;
+    // A kids project is a song and a regular one a narration: text written for the other
+    // audience has to be written again before the voice or the song can be made.
+    if project.narration_for_kids.is_some_and(|k| k != for_kids)
+        || (project.narration_for_kids.is_none()
+            && project.steps.narration.status == crate::model::StepStatus::Done
+            && for_kids)
+    {
+        pipeline::make_stale(&mut project.steps, Step::Narration);
+    }
+    store.save_project(ws, &project)?;
+    Ok(project)
+}
+
+/// "Untuk anak (YouTube Kids)" on the project page and in the Upload panel.
+#[tauri::command]
+pub fn set_project_audience(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+    for_kids: bool,
+) -> Result<ProjectView, String> {
+    if state.jobs.busy() {
+        return Err(
+            "Tunggu proses yang berjalan selesai, lalu ubah pilihan untuk anak.".to_string(),
+        );
+    }
+    set_audience(&state.store, &workspace, &project, for_kids)?;
+    project_view(&state.store, &workspace, &project)
+}
+
+/// Saves the song the user made on AI Song Maker from the lyrics. `data` is the file as base64
+/// (a `data:` URL works too).
+#[tauri::command]
+pub fn upload_song(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+    data: String,
+) -> Result<ProjectView, String> {
+    use base64::Engine;
+    if state.jobs.busy() {
+        return Err("Tunggu proses yang berjalan selesai, lalu unggah lagunya.".to_string());
+    }
+    let encoded = match data.split_once(',') {
+        Some((head, rest)) if head.starts_with("data:") => rest,
+        _ => data.as_str(),
+    };
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .map_err(|_| "File lagu tidak terbaca".to_string())?;
+    crate::song::save_upload_with(
+        &state.store,
+        &workspace,
+        &project,
+        &raw,
+        combine::probe_duration,
+    )?;
+    project_view(&state.store, &workspace, &project)
+}
+
+/// The seconds at which each part of the song starts, and when the singing ends.
+#[tauri::command]
+pub fn save_song_timing(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+    starts: Vec<f64>,
+    end: f64,
+) -> Result<ProjectView, String> {
+    if state.jobs.busy() {
+        return Err("Tunggu proses yang berjalan selesai, lalu simpan waktunya.".to_string());
+    }
+    crate::song::save_timing(&state.store, &workspace, &project, &starts, end)?;
+    project_view(&state.store, &workspace, &project)
+}
+
 /// Saves the choices for the next upload.
 #[tauri::command]
 pub fn save_upload_options(
@@ -569,8 +661,16 @@ fn design_thumbnail(
     let title = thumbnail_title(&state.store, ws, id);
     let root = crate::styles::repo_root(&state.renderer_dir);
     // One short call: the guide and the example are pasted, Claude gets no tools.
-    let style = scenes::style_block(&workspace, scenes::StyleMode::Paste, &root)?;
-    let style_key = scenes::style_key(&root);
+    let mut style = scenes::style_block(&workspace, scenes::StyleMode::Paste, &root)?;
+    if project.for_kids {
+        style.push_str(crate::kids::VISUAL);
+        style.push_str(crate::kids::THUMBNAIL_TEXT);
+    }
+    let style_key = format!(
+        "{}{}",
+        scenes::style_key(&root),
+        crate::kids::key(project.for_kids)
+    );
     let facts = crate::thumbnail::Facts {
         name: &project.name,
         title: &title,
@@ -768,15 +868,29 @@ pub fn run_step(
             // The title may have been edited since the last draw.
             let _ = refresh_thumbnail(&state, &workspace, &project);
         }
+        let for_kids = state
+            .store
+            .load_project(&workspace, &project)
+            .is_ok_and(|p| p.for_kids);
         let result = match step {
+            // A kids project is a song: Claude writes the lyrics, the user uploads the song.
+            Step::Narration if for_kids => crate::song::write(
+                &state.store,
+                &workspace,
+                &project,
+                &ctx,
+                model,
+                &learned_section(&state, &settings, false, for_kids),
+            ),
             Step::Narration => narration::run(
                 &state.store,
                 &workspace,
                 &project,
                 &ctx,
                 model,
-                &learned_section(&state, &settings, false),
+                &learned_section(&state, &settings, false, for_kids),
             ),
+            Step::Audio if for_kids => crate::song::run(&state.store, &workspace, &project, &ctx),
             Step::Cast => crate::cast::run(
                 &state.store,
                 &workspace,
@@ -809,7 +923,7 @@ pub fn run_step(
                 &project,
                 &ctx,
                 model,
-                &learned_section(&state, &settings, true),
+                &learned_section(&state, &settings, true, for_kids),
             ),
             Step::Upload => upload::run(&state.store, &workspace, &project, &ctx),
         };
@@ -1083,6 +1197,49 @@ mod tests {
     }
 
     #[test]
+    fn the_audience_is_remembered_for_the_narration_and_caption_written_with_it() {
+        let (_dir, store, ws, id) = setup();
+        let p = store.load_project(&ws, &id).unwrap();
+        assert!(!p.for_kids);
+        assert_eq!(p.narration_for_kids, None);
+
+        set_audience(&store, &ws, &id, true).unwrap();
+        let p = finish_step(&store, &ws, &id, Step::Narration, Ok(())).unwrap();
+        assert_eq!(p.narration_for_kids, Some(true));
+        assert_eq!(p.caption_for_kids, None);
+
+        let p = set_audience(&store, &ws, &id, false).unwrap();
+        assert!(!p.for_kids);
+        assert_eq!(
+            p.narration_for_kids,
+            Some(true),
+            "switching keeps the narration"
+        );
+        assert_eq!(
+            p.steps.narration.status,
+            StepStatus::Stale,
+            "a song is no narration: it has to be written again"
+        );
+        let p = finish_step(&store, &ws, &id, Step::Caption, Err("x".into())).unwrap();
+        assert_eq!(p.caption_for_kids, None, "a failed caption records nothing");
+    }
+
+    #[test]
+    fn switching_to_kids_makes_an_older_narration_stale_but_a_new_project_is_untouched() {
+        let (_dir, store, ws, id) = setup();
+        let p = set_audience(&store, &ws, &id, true).unwrap();
+        assert_eq!(p.steps.narration.status, StepStatus::Empty);
+        set_audience(&store, &ws, &id, false).unwrap();
+        // A narration from before the audience was recorded is a regular one.
+        finish_step(&store, &ws, &id, Step::Narration, Ok(())).unwrap();
+        let mut p = store.load_project(&ws, &id).unwrap();
+        p.narration_for_kids = None;
+        store.save_project(&ws, &p).unwrap();
+        let p = set_audience(&store, &ws, &id, true).unwrap();
+        assert_eq!(p.steps.narration.status, StepStatus::Stale);
+    }
+
+    #[test]
     fn finish_failure_keeps_status_and_records_error() {
         let (_dir, store, ws, id) = setup();
         finish_step(&store, &ws, &id, Step::Narration, Ok(())).unwrap();
@@ -1150,12 +1307,12 @@ pub async fn refresh_channel_videos(app: AppHandle) -> Result<stats::Report, Str
 
 /// Extra prompt lines built from the best videos of the channel, or "" when switched off or
 /// when there is not enough data yet. Never fails a step: a problem here only means no examples.
-fn learned_section(state: &AppState, settings: &Settings, caption: bool) -> String {
+fn learned_section(state: &AppState, settings: &Settings, caption: bool, for_kids: bool) -> String {
     if !settings.learn_from_channel {
         return String::new();
     }
     let cache = stats::load_cache(&stats_cache_path(state));
-    match learn::top_examples(&state.store, &cache) {
+    match learn::top_examples(&state.store, &cache, for_kids) {
         Ok((_, examples)) if caption => learn::caption_section(&examples),
         Ok((_, examples)) => learn::narration_section(&examples),
         Err(_) => String::new(),
@@ -1167,12 +1324,15 @@ fn learned_section(state: &AppState, settings: &Settings, caption: bool) -> Stri
 pub fn get_learning(state: State<'_, AppState>) -> Result<learn::Learning, String> {
     let enabled = settings::load(&state.settings_path).learn_from_channel;
     let cache = stats::load_cache(&stats_cache_path(&state));
-    let (measured, examples) = learn::top_examples(&state.store, &cache)?;
+    let (measured, examples) = learn::top_examples(&state.store, &cache, false)?;
+    let (kids_measured, kids_examples) = learn::top_examples(&state.store, &cache, true)?;
     Ok(learn::Learning {
         enabled,
         measured,
         needed: learn::MIN_MEASURED,
         examples,
+        kids_measured,
+        kids_examples,
     })
 }
 

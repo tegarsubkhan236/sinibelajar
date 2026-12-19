@@ -5,6 +5,8 @@ import type {
   ChannelReport,
   Project,
   ProjectView,
+  Scene,
+  SongFile,
   Step,
   StepStatus,
   Workspace,
@@ -45,6 +47,9 @@ function proj(id: string, name: string, statuses: StepStatus[], errors: Partial<
     narration_style: "biasa",
     steps,
     fallback_scenes: [],
+    for_kids: false,
+    narration_for_kids: null,
+    caption_for_kids: null,
   };
 }
 
@@ -81,6 +86,7 @@ const CHANNEL: ChannelReport = {
       publish_at: null,
       stats: { views: 12480, likes: 640, comments: 31, privacy: "public" },
       missing: false,
+      made_for_kids: false,
     },
     {
       workspace: "ws3",
@@ -94,15 +100,53 @@ const CHANNEL: ChannelReport = {
       publish_at: null,
       stats: { views: 3120, likes: 190, comments: 8, privacy: "unlisted" },
       missing: false,
+      made_for_kids: true,
     },
   ],
 };
 
+/** Kids projects are songs; the mock keeps an uploaded song per project. */
+const SONGS: Record<string, SongFile> = {};
+
+const SONG_SCENES: Scene[] = [
+  {
+    title: "Bait 1",
+    narration: "Satu, dua, tiga, jari kecil bangun\nEmpat, lima, enam, ayo kita hitung",
+    visual: "Jari-jari kecil muncul satu per satu.",
+    lines: [
+      { speaker: "Narator", text: "Satu, dua, tiga, jari kecil bangun" },
+      { speaker: "Narator", text: "Empat, lima, enam, ayo kita hitung" },
+    ],
+    sung: true,
+  },
+  {
+    title: "Reff",
+    narration: "Ayo berhitung, ayo berhitung",
+    visual: "Angka berwarna melompat.",
+    lines: [{ speaker: "Narator", text: "Ayo berhitung, ayo berhitung" }],
+    sung: true,
+  },
+];
+
+function songView(p: Project): ProjectView["song"] {
+  if (!p.for_kids || p.steps.narration.status === "empty") return null;
+  return {
+    title: "Ayo Berhitung",
+    style: "Cheerful Indonesian children's song, bright female singer, ukulele, glockenspiel, 112 BPM",
+    lyrics: "[Verse 1]\nSatu, dua, tiga, jari kecil bangun\nEmpat, lima, enam, ayo kita hitung\n\n[Chorus]\nAyo berhitung, ayo berhitung",
+    site: "https://www.aisongmaker.io/id/tools/lyrics-to-song",
+    upload: SONGS[p.id] ?? null,
+    outdated: false,
+  };
+}
+
 function view(p: Project): ProjectView {
   const allDone = ORDER.every((s) => p.steps[s].status === "done");
+  const song = songView(p);
   return {
     project: p,
-    scenes: [
+    song,
+    scenes: song ? SONG_SCENES : [
       {
         title: "Awan terbentuk",
         narration: "Raka: Kenapa awan bisa ada?\nSari: Uap air naik dan mendingin.",
@@ -250,7 +294,24 @@ export function installMock(scenario: Scenario): void {
         if (scenario === "offline") throw "Tidak bisa terhubung ke YouTube. Periksa internet Anda.";
         return scenario === "empty" ? { fetched_at: null, rows: [] } : CHANNEL;
       case "get_learning":
-        return { enabled: true, measured: 2, needed: 3, examples: [] };
+        return { enabled: true, measured: 2, needed: 3, examples: [], kids_measured: 1, kids_examples: [] };
+      case "upload_song":
+      case "save_song_timing": {
+        const found = (PROJECTS[args.workspace as string] ?? []).find((p) => p.id === args.project);
+        if (!found) throw "Project tidak ditemukan";
+        SONGS[found.id] =
+          cmd === "upload_song"
+            ? { file: "lagu.mp3", duration_secs: 64, lyrics: "abc", starts: [5.1, 33], end_secs: 61, estimated: true }
+            : { ...SONGS[found.id], starts: args.starts as number[], end_secs: args.end as number, estimated: false };
+        if (found.steps.audio.status === "done") found.steps.audio.status = "stale";
+        return view(found);
+      }
+      case "set_project_audience": {
+        const found = (PROJECTS[args.workspace as string] ?? []).find((p) => p.id === args.project);
+        if (!found) throw "Project tidak ditemukan";
+        found.for_kids = args.forKids as boolean;
+        return view(found);
+      }
       case "check_tools":
         return tools;
       case "get_youtube_status":

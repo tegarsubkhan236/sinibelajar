@@ -91,14 +91,48 @@ export interface Project {
   narration_style: NarrationStyle;
   steps: Record<Step, StepState>;
   fallback_scenes: number[];
+  /** Made for kids (YouTube Kids): kids rules for narration, scenes and caption; uploaded as made for kids. */
+  for_kids: boolean;
+  /** The audience the current narration was written for; null before the first one. */
+  narration_for_kids: boolean | null;
+  /** The audience the current caption was written for; null before the first one. */
+  caption_for_kids: boolean | null;
 }
 
 export interface Scene {
   title: string;
   narration: string;
   visual: string;
-  /** The conversation of this scene, in speaking order; empty for a plain narration. */
+  /** The conversation of this scene, in speaking order; empty for a plain narration. In a kids song: its lyric lines. */
   lines?: Line[];
+  /** A part of a kids song (verse, chorus...), sung by the uploaded song. */
+  sung?: boolean;
+}
+
+/** The song the user uploaded for a kids project (`lagu.json`). */
+export interface SongFile {
+  file: string;
+  duration_secs: number;
+  /** Which lyrics the song was made for. */
+  lyrics: string;
+  /** Second at which each part starts being sung. */
+  starts: number[];
+  /** Second at which the singing ends. */
+  end_secs: number;
+  /** The seconds are the app's guess. */
+  estimated: boolean;
+}
+
+/** A kids project is a song: lyrics and style to paste into AI Song Maker, and the uploaded song. */
+export interface SongView {
+  title: string;
+  style: string;
+  /** Lyrics with [Verse 1] / [Chorus] tags. */
+  lyrics: string;
+  site: string;
+  upload: SongFile | null;
+  /** The uploaded song was made for other lyrics. */
+  outdated: boolean;
 }
 
 export interface AudioTrack {
@@ -125,6 +159,8 @@ export interface ProjectView {
   youtube_video: Uploaded | null;
   cast: CastFile;
   thumbnail: ThumbnailView;
+  /** The kids song; null for a narration. */
+  song: SongView | null;
 }
 
 /** Where the thumbnail came from: the user's own picture, the 3D scene, the title template or a plain video frame. */
@@ -167,6 +203,8 @@ export interface ChannelRow {
   publish_at: string | null;
   stats: VideoStats | null;
   missing: boolean;
+  /** Uploaded as made for kids. */
+  made_for_kids: boolean;
 }
 
 export interface LearningExample {
@@ -181,6 +219,9 @@ export interface Learning {
   measured: number;
   needed: number;
   examples: LearningExample[];
+  /** The same for kids videos, which learn only from each other. */
+  kids_measured: number;
+  kids_examples: LearningExample[];
 }
 
 export interface ChannelReport {
@@ -206,6 +247,8 @@ export interface Uploaded {
   uploaded_at: string;
   /** Why YouTube has no custom thumbnail for it, if it could not be set. */
   thumbnail_note: string | null;
+  /** Uploaded as made for kids. */
+  made_for_kids: boolean;
 }
 
 export interface Settings {
@@ -295,6 +338,13 @@ export const api = {
   getLearning: () => invoke<Learning>("get_learning"),
   listChannelVideos: () => invoke<ChannelReport>("list_channel_videos"),
   refreshChannelVideos: () => invoke<ChannelReport>("refresh_channel_videos"),
+  setProjectAudience: (workspace: string, project: string, forKids: boolean) =>
+    invoke<ProjectView>("set_project_audience", { workspace, project, forKids }),
+  /** `data` is the song file as a data URL. */
+  uploadSong: (workspace: string, project: string, data: string) =>
+    invoke<ProjectView>("upload_song", { workspace, project, data }),
+  saveSongTiming: (workspace: string, project: string, starts: number[], end: number) =>
+    invoke<ProjectView>("save_song_timing", { workspace, project, starts, end }),
   saveUploadOptions: (workspace: string, project: string, options: UploadOptions) =>
     invoke<UploadOptions>("save_upload_options", { workspace, project, options }),
   saveCaption: (workspace: string, project: string, caption: CaptionFile) =>

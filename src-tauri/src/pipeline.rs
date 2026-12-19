@@ -42,6 +42,16 @@ pub fn succeed(s: &mut Steps, step: Step) {
     }
 }
 
+/// Marks `step` and every later step that is `Done` as `Stale` (its input changed outside a run).
+pub fn make_stale(s: &mut Steps, step: Step) {
+    for each in &ORDER[position(step)..] {
+        let state = s.get_mut(*each);
+        if state.status == StepStatus::Done {
+            state.status = StepStatus::Stale;
+        }
+    }
+}
+
 /// Records the error but keeps the previous result and status.
 pub fn fail(s: &mut Steps, step: Step, message: String) {
     s.get_mut(step).error = Some(message);
@@ -139,6 +149,17 @@ mod tests {
         succeed(&mut s, Step::Audio);
         assert_eq!(s.narration.status, StepStatus::Done);
         assert_eq!(s.audio.status, StepStatus::Done);
+        assert_eq!(s.video.status, StepStatus::Stale);
+        assert_eq!(s.combine.status, StepStatus::Empty);
+    }
+
+    #[test]
+    fn make_stale_touches_the_step_and_later_done_steps_only() {
+        let mut s = all_done();
+        s.combine.status = StepStatus::Empty;
+        make_stale(&mut s, Step::Audio);
+        assert_eq!(s.cast.status, StepStatus::Done);
+        assert_eq!(s.audio.status, StepStatus::Stale);
         assert_eq!(s.video.status, StepStatus::Stale);
         assert_eq!(s.combine.status, StepStatus::Empty);
     }

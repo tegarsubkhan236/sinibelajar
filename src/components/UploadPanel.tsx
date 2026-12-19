@@ -1,6 +1,7 @@
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useState } from "react";
-import { errorText, type Privacy, type Uploaded, type UploadOptions } from "../api";
+import { errorText, type Privacy, type Project, type Uploaded, type UploadOptions } from "../api";
+import { KidsSwitch } from "./KidsSwitch";
 
 type Mode = Privacy | "schedule";
 
@@ -28,6 +29,10 @@ function toUtc(local: string): string | null {
 }
 
 interface Props {
+  project: Project;
+  busy: boolean;
+  /** Saves the project's "made for kids" choice. */
+  onAudience: (forKids: boolean) => Promise<void>;
   options: UploadOptions;
   uploaded: Uploaded | null;
   /** The next upload updates `uploaded` instead of adding a video. */
@@ -37,7 +42,7 @@ interface Props {
   onExport: () => Promise<string>;
 }
 
-export function UploadPanel({ options, uploaded, updates, onSave, onExport }: Props) {
+export function UploadPanel({ project, busy, onAudience, options, uploaded, updates, onSave, onExport }: Props) {
   const [mode, setMode] = useState<Mode>(options.publish_at ? "schedule" : options.privacy);
   const [when, setWhen] = useState(toLocalInput(options.publish_at));
   const [synthetic, setSynthetic] = useState(options.synthetic);
@@ -68,6 +73,14 @@ export function UploadPanel({ options, uploaded, updates, onSave, onExport }: Pr
 
   return (
     <div className="upload">
+      <KidsSwitch project={project} busy={busy} onChange={onAudience} />
+      {uploaded && updates && uploaded.made_for_kids !== project.for_kids && (
+        <p className="notice" role="status">
+          Video ini di YouTube tercatat {uploaded.made_for_kids ? "untuk anak" : "bukan untuk anak"}. Pembaruan
+          berikutnya mengubahnya menjadi {project.for_kids ? "untuk anak" : "bukan untuk anak"}.
+        </p>
+      )}
+
       <fieldset className="upload-modes">
         <legend>Siapa yang bisa menonton</legend>
         {MODES.map((m) => (
@@ -120,6 +133,7 @@ export function UploadPanel({ options, uploaded, updates, onSave, onExport }: Pr
           <p>
             Terunggah: <strong>{uploaded.title}</strong>
             {uploaded.publish_at ? " (dijadwalkan)" : ` (${uploaded.privacy})`}
+            {uploaded.made_for_kids && ", untuk anak"}
           </p>
           <div className="caption-actions">
             <button

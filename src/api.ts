@@ -200,6 +200,21 @@ export interface UploadOptions {
   synthetic: boolean;
   /** Zone the schedule was picked in, like "Asia/Jakarta"; publish_at stays UTC. */
   time_zone: string;
+  /** Ids of the channel's playlists the video goes into after the upload. */
+  playlists: string[];
+}
+
+export interface Playlist {
+  id: string;
+  title: string;
+  privacy: Privacy;
+  count: number;
+}
+
+export interface PlaylistListing {
+  playlists: Playlist[];
+  /** False when the channel was connected before playlists were added and must be connected again. */
+  can_add: boolean;
 }
 
 export interface Uploaded {
@@ -213,6 +228,8 @@ export interface Uploaded {
   thumbnail_note: string | null;
   /** Uploaded as made for kids. */
   made_for_kids: boolean;
+  /** Why the video is not in every ticked playlist, when some failed. */
+  playlist_note: string | null;
 }
 
 export interface Settings {
@@ -302,6 +319,7 @@ export const api = {
   getLearning: () => invoke<Learning>("get_learning"),
   listChannelVideos: () => invoke<ChannelReport>("list_channel_videos"),
   refreshChannelVideos: () => invoke<ChannelReport>("refresh_channel_videos"),
+  listPlaylists: () => invoke<PlaylistListing>("list_youtube_playlists"),
   setProjectAudience: (workspace: string, project: string, forKids: boolean) =>
     invoke<ProjectView>("set_project_audience", { workspace, project, forKids }),
   saveUploadOptions: (workspace: string, project: string, options: UploadOptions) =>

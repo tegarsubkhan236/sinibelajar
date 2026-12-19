@@ -152,7 +152,7 @@ function view(p: Project): ProjectView {
               },
             ],
           },
-    upload_options: { privacy: "private", publish_at: null, synthetic: true, time_zone: "Asia/Jakarta" },
+    upload_options: { privacy: "private", publish_at: null, synthetic: true, time_zone: "Asia/Jakarta", playlists: [] },
     youtube_video: null,
     cast: {
       roles: [
@@ -289,6 +289,17 @@ export function installMock(scenario: Scenario): void {
         if (!found) throw "Project tidak ditemukan";
         return view(found);
       }
+      case "save_upload_options":
+        return args.options;
+      case "list_youtube_playlists":
+        return {
+          can_add: true,
+          playlists: [
+            { id: "PLsains", title: "Belajar Sains", privacy: "public", count: 12 },
+            { id: "PLshorts", title: "Shorts IPA", privacy: "public", count: 30 },
+            { id: "PLdraf", title: "Draf", privacy: "private", count: 2 },
+          ],
+        };
       case "delete_workspace":
       case "delete_project":
         return null;

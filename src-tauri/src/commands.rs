@@ -1166,6 +1166,15 @@ pub async fn refresh_channel_videos(app: AppHandle) -> Result<stats::Report, Str
     .and_then(|r| r)
 }
 
+/// The channel's own playlists, for the Upload step's playlist choice.
+#[tauri::command]
+pub async fn list_youtube_playlists() -> Result<crate::playlists::Listing, String> {
+    tauri::async_runtime::spawn_blocking(crate::playlists::list)
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r)
+}
+
 /// Extra prompt lines built from the best videos of the channel, or "" when switched off or
 /// when there is not enough data yet. Never fails a step: a problem here only means no examples.
 fn learned_section(state: &AppState, settings: &Settings, caption: bool, for_kids: bool) -> String {

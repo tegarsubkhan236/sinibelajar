@@ -12,6 +12,7 @@ mod learn;
 mod model;
 mod narration;
 mod pipeline;
+mod playlists;
 mod process;
 mod render;
 mod scenes;
@@ -68,6 +69,7 @@ pub fn run() {
             commands::get_learning,
             commands::export_package,
             commands::refresh_channel_videos,
+            commands::list_youtube_playlists,
             commands::get_youtube_status,
             commands::save_youtube_client,
             commands::connect_youtube,

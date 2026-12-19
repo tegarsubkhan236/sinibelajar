@@ -1,6 +1,14 @@
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useEffect, useState } from "react";
-import { errorText, type Privacy, type Project, type Uploaded, type UploadOptions } from "../api";
+import {
+  api,
+  errorText,
+  type PlaylistListing,
+  type Privacy,
+  type Project,
+  type Uploaded,
+  type UploadOptions,
+} from "../api";
 import {
   DEFAULT_TIME_ZONE,
   MIN_LEAD_MS,
@@ -21,6 +29,12 @@ const MODES: { id: Mode; label: string; hint: string }[] = [
   { id: "public", label: "Publik", hint: "Langsung tampil di channel." },
   { id: "schedule", label: "Jadwalkan", hint: "Pribadi dulu, lalu publik pada waktu yang dipilih." },
 ];
+
+const PRIVACY_LABEL: Record<string, string> = {
+  private: "Pribadi",
+  unlisted: "Tidak publik",
+  public: "Publik",
+};
 
 interface Props {
   project: Project;
@@ -44,6 +58,25 @@ export function UploadPanel({ project, busy, onAudience, options, uploaded, upda
   const [time, setTime] = useState(toZoneParts(options.publish_at, zoneOf(options)).time);
   const [synthetic, setSynthetic] = useState(options.synthetic);
   const [error, setError] = useState<string | null>(null);
+  const [listing, setListing] = useState<PlaylistListing | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [loadingLists, setLoadingLists] = useState(false);
+
+  async function loadPlaylists() {
+    setLoadingLists(true);
+    setListError(null);
+    try {
+      setListing(await api.listPlaylists());
+    } catch (e) {
+      setListError(errorText(e));
+    } finally {
+      setLoadingLists(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadPlaylists();
+  }, []);
 
   useEffect(() => {
     const z = zoneOf(options);
@@ -68,7 +101,7 @@ export function UploadPanel({ project, busy, onAudience, options, uploaded, upda
   function pickMode(next: Mode) {
     setMode(next);
     if (next !== "schedule") {
-      void save({ privacy: next, publish_at: null, synthetic, time_zone: zone });
+      void save({ ...options, privacy: next, publish_at: null, synthetic, time_zone: zone });
       return;
     }
     const kept = options.publish_at && Date.parse(options.publish_at) > Date.now() + MIN_LEAD_MS;
@@ -76,7 +109,7 @@ export function UploadPanel({ project, busy, onAudience, options, uploaded, upda
     const parts = toZoneParts(at, zone);
     setDate(parts.date);
     setTime(parts.time);
-    void save({ privacy: "private", publish_at: at, synthetic, time_zone: zone });
+    void save({ ...options, privacy: "private", publish_at: at, synthetic, time_zone: zone });
   }
 
   /** A new date, time or zone is saved only when it is complete and in the future. */
@@ -93,7 +126,13 @@ export function UploadPanel({ project, busy, onAudience, options, uploaded, upda
       setError("Waktu tayang harus di masa depan. Pilih waktu yang lebih lambat.");
       return;
     }
-    void save({ privacy: "private", publish_at: isoUtc(ms), synthetic, time_zone: nextZone });
+    void save({ ...options, privacy: "private", publish_at: isoUtc(ms), synthetic, time_zone: nextZone });
+  }
+
+  function togglePlaylist(id: string, on: boolean) {
+    const current = options.playlists ?? [];
+    const next = on ? [...current.filter((p) => p !== id), id] : current.filter((p) => p !== id);
+    void save({ ...options, time_zone: zone, playlists: next });
   }
 
   function pickSynthetic(next: boolean) {
@@ -181,6 +220,58 @@ export function UploadPanel({ project, busy, onAudience, options, uploaded, upda
         </div>
       )}
 
+      <fieldset className="upload-modes upload-playlists">
+        <legend>Playlist</legend>
+        {loadingLists && !listing && <p className="hint">Memuat playlist channel…</p>}
+        {listError && (
+          <p className="step-error" role="alert">
+            Daftar playlist tidak bisa dimuat: {listError}
+          </p>
+        )}
+        {listing && listing.playlists.length === 0 && (
+          <p className="hint">Channel ini belum punya playlist. Buat dulu di YouTube Studio, lalu muat ulang.</p>
+        )}
+        {listing?.playlists.map((pl) => (
+          <label key={pl.id} className="upload-check">
+            <input
+              type="checkbox"
+              checked={(options.playlists ?? []).includes(pl.id)}
+              onChange={(e) => togglePlaylist(pl.id, e.target.checked)}
+            />
+            <span>
+              {pl.title}
+              <small>
+                {PRIVACY_LABEL[pl.privacy] ?? pl.privacy}, {pl.count} video
+              </small>
+            </span>
+          </label>
+        ))}
+        {listing &&
+          (options.playlists ?? [])
+            .filter((id) => !listing.playlists.some((pl) => pl.id === id))
+            .map((id) => (
+              <label key={id} className="upload-check">
+                <input type="checkbox" checked onChange={() => togglePlaylist(id, false)} />
+                <span>
+                  Playlist yang tidak ditemukan
+                  <small>Mungkin sudah dihapus di YouTube Studio. Hapus centangnya.</small>
+                </span>
+              </label>
+            ))}
+        {listing && !listing.can_add && (options.playlists ?? []).length > 0 && (
+          <p className="notice" role="status">
+            Channel ini terhubung sebelum ada fitur playlist, jadi aplikasi belum boleh mengisi playlist.
+            Putuskan lalu hubungkan lagi channel YouTube di Pengaturan, dan setujui semua izin.
+          </p>
+        )}
+        <small className="muted">
+          Video dimasukkan ke playlist yang dicentang setelah diunggah atau diperbarui.{" "}
+          <button type="button" className="btn btn-quiet" disabled={loadingLists} onClick={() => void loadPlaylists()}>
+            Muat ulang daftar
+          </button>
+        </small>
+      </fieldset>
+
       <label className="upload-check">
         <input
           type="checkbox"
@@ -242,6 +333,11 @@ export function UploadPanel({ project, busy, onAudience, options, uploaded, upda
         </button>
         <small className="muted">Video dan caption.txt di satu folder, untuk diposting manual atau ke aplikasi lain.</small>
       </div>
+      {uploaded?.playlist_note && (
+        <p className="notice" role="status">
+          Video terunggah, tetapi {uploaded.playlist_note}
+        </p>
+      )}
       {uploaded?.thumbnail_note && (
         <p className="notice" role="status">
           Video terunggah, tetapi thumbnail belum terpasang: {uploaded.thumbnail_note}

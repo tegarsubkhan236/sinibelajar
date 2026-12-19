@@ -171,6 +171,7 @@ mod tests {
                     uploaded_at: 1,
                     thumbnail_note: None,
                     made_for_kids: name.starts_with("anak"),
+                    playlist_note: None,
                 },
             )
             .unwrap();

@@ -6,7 +6,7 @@ use crate::caption::{self, CaptionFile, CaptionOption, MAX_DESCRIPTION, MAX_TITL
 use crate::jobs::JobCtx;
 use crate::store::Store;
 use crate::youtube::{self, Client, Endpoints};
-use crate::{combine, secrets, thumbnail};
+use crate::{combine, playlists, secrets, thumbnail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -52,6 +52,18 @@ fn yes() -> bool {
     true
 }
 
+/// The time zones the schedule picker offers, with their UTC offset in hours. Indonesia has
+/// no daylight saving time, so a fixed offset is exact.
+pub const TIME_ZONES: &[(&str, i64)] = &[
+    ("Asia/Jakarta", 7),
+    ("Asia/Makassar", 8),
+    ("Asia/Jayapura", 9),
+];
+
+fn default_time_zone() -> String {
+    TIME_ZONES[0].0.to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UploadOptions {
     pub privacy: Privacy,
@@ -61,6 +73,13 @@ pub struct UploadOptions {
     /// The video uses an AI voice and generated animation; YouTube asks creators to say so.
     #[serde(default = "yes")]
     pub synthetic: bool,
+    /// The zone the schedule time was picked in (only for showing it again; `publish_at` is
+    /// always UTC). Files from before this have none and get Jakarta (WIB).
+    #[serde(default = "default_time_zone")]
+    pub time_zone: String,
+    /// Ids of the channel's playlists the video goes into after the upload.
+    #[serde(default)]
+    pub playlists: Vec<String>,
 }
 
 impl Default for UploadOptions {
@@ -69,6 +88,8 @@ impl Default for UploadOptions {
             privacy: Privacy::Private,
             publish_at: None,
             synthetic: true,
+            time_zone: default_time_zone(),
+            playlists: Vec::new(),
         }
     }
 }
@@ -88,6 +109,9 @@ pub struct Uploaded {
     /// Uploaded as made for kids. Records from before this are regular videos.
     #[serde(default)]
     pub made_for_kids: bool,
+    /// Why the video is not in every playlist that was ticked, when some failed.
+    #[serde(default)]
+    pub playlist_note: Option<String>,
 }
 
 // ---- times ----
@@ -574,6 +598,21 @@ fn wait_processed(
 
 // ---- the step ----
 
+/// Puts the video into the ticked playlists. Best effort, like the thumbnail.
+fn fill_playlists(
+    ep: &Endpoints,
+    token: &str,
+    video_id: &str,
+    opts: &UploadOptions,
+    ctx: &JobCtx,
+) -> Option<String> {
+    if opts.playlists.is_empty() {
+        return None;
+    }
+    (ctx.progress)(0.995, "Memasukkan ke playlist…");
+    playlists::add_video(ep, token, video_id, &opts.playlists)
+}
+
 fn load_options(dir: &Path) -> UploadOptions {
     Store::read_json(&dir.join(OPTIONS_FILE)).unwrap_or_default()
 }
@@ -622,6 +661,7 @@ pub fn run_with(
         )? {
             (ctx.progress)(0.7, "Memasang thumbnail…");
             let thumbnail_note = send_thumbnail(ep, token, &dir, &previous.video_id).err();
+            let playlist_note = fill_playlists(ep, token, &previous.video_id, &opts, ctx);
             Store::write_json(
                 &dir.join(RESULT_FILE),
                 &Uploaded {
@@ -630,6 +670,7 @@ pub fn run_with(
                     publish_at: opts.publish_at.clone(),
                     thumbnail_note,
                     made_for_kids: for_kids,
+                    playlist_note,
                     ..previous
                 },
             )?;
@@ -684,6 +725,7 @@ pub fn run_with(
         send_thumbnail(ep, token, &dir, &video_id).err()
     };
     let thumbnail_note = thumbnail_note.or(waited_note);
+    let playlist_note = fill_playlists(ep, token, &video_id, &opts, ctx);
     let uploaded = Uploaded {
         thumbnail_note,
         url: format!("https://www.youtube.com/watch?v={video_id}"),
@@ -693,6 +735,7 @@ pub fn run_with(
         publish_at: opts.publish_at.clone(),
         uploaded_at: now,
         made_for_kids: for_kids,
+        playlist_note,
     };
     Store::write_json(&dir.join(RESULT_FILE), &uploaded)?;
     (ctx.progress)(1.0, "Video terunggah");
@@ -741,6 +784,18 @@ pub fn save_options(
 
 /// Saving only checks that a given time is readable; being in the future is checked at upload.
 fn validate_shape(opts: &UploadOptions) -> Result<(), String> {
+    if !TIME_ZONES.iter().any(|(zone, _)| *zone == opts.time_zone) {
+        return Err("Zona waktu tidak dikenal. Pilih WIB, WITA atau WIT.".to_string());
+    }
+    if opts.playlists.len() > playlists::MAX_PER_VIDEO {
+        return Err(format!(
+            "Pilih paling banyak {} playlist.",
+            playlists::MAX_PER_VIDEO
+        ));
+    }
+    if !opts.playlists.iter().all(|id| playlists::valid_id(id)) {
+        return Err("Playlist tidak dikenal. Muat ulang daftar playlist.".to_string());
+    }
     match &opts.publish_at {
         Some(at) if parse_utc(at).is_none() => {
             Err("Waktu tayang tidak terbaca. Pilih tanggal dan jam lagi.".to_string())
@@ -800,7 +855,7 @@ mod tests {
         let at = |secs: u64| UploadOptions {
             privacy: Privacy::Private,
             publish_at: Some(fmt_utc(secs)),
-            synthetic: true,
+            ..UploadOptions::default()
         };
         assert!(validate_options(&at(NOW + 3600), NOW).is_ok());
         let err = validate_options(&at(NOW - 10), NOW).unwrap_err();
@@ -845,7 +900,7 @@ mod tests {
             &UploadOptions {
                 privacy: Privacy::Unlisted,
                 publish_at: None,
-                synthetic: true,
+                ..UploadOptions::default()
             },
             false,
         );
@@ -868,6 +923,7 @@ mod tests {
             privacy: Privacy::Public,
             publish_at: Some("2026-12-20T11:00:00Z".to_string()),
             synthetic: false,
+            ..UploadOptions::default()
         };
         let meta = build_metadata(&option(), &opts, false);
         assert_eq!(meta["status"]["privacyStatus"], "private");
@@ -946,10 +1002,28 @@ mod tests {
         puts: Mutex<u32>,
         metadata: Mutex<Option<Value>>,
         fail_put: Mutex<Vec<u32>>,
+        /// Playlists the video was put into.
+        playlisted: Mutex<Vec<String>>,
     }
 
     fn pretend_youtube(state: Arc<Upload>) -> Endpoints {
         let base = serve(Arc::new(move |method, path, head, body| {
+            if path.starts_with("/playlistItems") {
+                if method == "GET" {
+                    return Reply::new(200, json!({"items": []}).to_string());
+                }
+                let body: Value = serde_json::from_slice(body).unwrap();
+                assert_eq!(body["snippet"]["resourceId"]["videoId"], "VID123");
+                let playlist = body["snippet"]["playlistId"].as_str().unwrap().to_string();
+                if playlist == "PLgone" {
+                    return Reply::new(
+                        404,
+                        json!({"error": {"errors": [{"reason": "playlistNotFound"}]}}).to_string(),
+                    );
+                }
+                state.playlisted.lock().unwrap().push(playlist);
+                return Reply::new(200, "{}");
+            }
             if method == "POST" && path.starts_with("/upload") {
                 if !head.contains("Bearer TOKEN") {
                     return Reply::new(401, json!({"error": {"message": "x"}}).to_string());
@@ -1005,6 +1079,8 @@ mod tests {
             upload: format!("{base}/upload"),
             thumbnails: format!("{base}/thumbnails"),
             videos: format!("{base}/videos"),
+            playlists: format!("{base}/playlists"),
+            playlist_items: format!("{base}/playlistItems"),
         }
     }
 
@@ -1014,6 +1090,7 @@ mod tests {
             puts: Mutex::new(0),
             metadata: Mutex::new(None),
             fail_put: Mutex::new(fail_put),
+            playlisted: Mutex::new(Vec::new()),
         })
     }
 
@@ -1156,7 +1233,7 @@ mod tests {
             &UploadOptions {
                 privacy: Privacy::Public,
                 publish_at: None,
-                synthetic: true,
+                ..UploadOptions::default()
             },
         )
         .unwrap();
@@ -1174,6 +1251,77 @@ mod tests {
         assert_eq!(done.url, "https://www.youtube.com/watch?v=VID123");
         assert_eq!(done.title, "Pilihan kedua");
         assert_eq!(done.privacy, Privacy::Public);
+    }
+
+    #[test]
+    fn a_new_video_goes_into_the_ticked_playlists_and_failures_are_a_note() {
+        let (_dir, store, ws, id) = project();
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        big_file(&pdir, 1000);
+        Store::write_json(
+            &pdir.join(caption::FILE),
+            &CaptionFile {
+                options: vec![option()],
+                chosen: 0,
+            },
+        )
+        .unwrap();
+        Store::write_json(
+            &pdir.join(OPTIONS_FILE),
+            &UploadOptions {
+                playlists: vec!["PLsains".to_string(), "PLgone".to_string()],
+                ..UploadOptions::default()
+            },
+        )
+        .unwrap();
+        let st = state(vec![]);
+        go(&store, &ws, &id, &pretend_youtube(st.clone())).unwrap();
+        assert_eq!(*st.playlisted.lock().unwrap(), vec!["PLsains".to_string()]);
+        let done = load_result(&pdir).unwrap();
+        assert_eq!(
+            done.video_id, "VID123",
+            "the video is online even if a playlist failed"
+        );
+        let note = done.playlist_note.unwrap();
+        assert!(note.contains("1 dari 2"), "{note}");
+    }
+
+    #[test]
+    fn no_ticked_playlist_means_no_playlist_call() {
+        let (_dir, store, ws, id) = project();
+        let pdir = store.project_dir(&ws, &id).unwrap();
+        big_file(&pdir, 1000);
+        Store::write_json(
+            &pdir.join(caption::FILE),
+            &CaptionFile {
+                options: vec![option()],
+                chosen: 0,
+            },
+        )
+        .unwrap();
+        let st = state(vec![]);
+        go(&store, &ws, &id, &pretend_youtube(st.clone())).unwrap();
+        assert!(st.playlisted.lock().unwrap().is_empty());
+        assert_eq!(load_result(&pdir).unwrap().playlist_note, None);
+    }
+
+    #[test]
+    fn save_options_refuses_odd_playlist_ids_and_too_many() {
+        let (_dir, store, ws, id) = project();
+        let odd = UploadOptions {
+            playlists: vec!["../x".to_string()],
+            ..UploadOptions::default()
+        };
+        assert!(save_options(&store, &ws, &id, odd).is_err());
+        let many = UploadOptions {
+            playlists: (0..21).map(|n| format!("PL{n}")).collect(),
+            ..UploadOptions::default()
+        };
+        assert!(
+            save_options(&store, &ws, &id, many)
+                .unwrap_err()
+                .contains("paling banyak")
+        );
     }
 
     #[test]
@@ -1270,7 +1418,7 @@ mod tests {
         let past = UploadOptions {
             privacy: Privacy::Private,
             publish_at: Some(fmt_utc(NOW - 100)),
-            synthetic: true,
+            ..UploadOptions::default()
         };
         Store::write_json(&pdir.join(OPTIONS_FILE), &past).unwrap();
         assert!(
@@ -1299,12 +1447,49 @@ mod tests {
             privacy: Privacy::Unlisted,
             publish_at: None,
             synthetic: false,
+            ..UploadOptions::default()
         };
         save_options(&store, &ws, &id, ok.clone()).unwrap();
         assert_eq!(
             load_options_or_default(&store.project_dir(&ws, &id).unwrap()),
             ok
         );
+    }
+
+    #[test]
+    fn a_schedule_and_its_time_zone_are_kept_with_the_project() {
+        let (_dir, store, ws, id) = project();
+        let scheduled = UploadOptions {
+            privacy: Privacy::Private,
+            publish_at: Some("2026-12-20T09:00:00Z".to_string()),
+            synthetic: true,
+            time_zone: "Asia/Makassar".to_string(),
+            playlists: vec!["PLsains".to_string()],
+        };
+        save_options(&store, &ws, &id, scheduled.clone()).unwrap();
+        assert_eq!(
+            load_options_or_default(&store.project_dir(&ws, &id).unwrap()),
+            scheduled
+        );
+    }
+
+    #[test]
+    fn save_options_rejects_an_unknown_time_zone() {
+        let (_dir, store, ws, id) = project();
+        let bad = UploadOptions {
+            time_zone: "Europe/Paris".to_string(),
+            ..UploadOptions::default()
+        };
+        let err = save_options(&store, &ws, &id, bad).unwrap_err();
+        assert!(err.contains("Zona waktu"), "{err}");
+    }
+
+    #[test]
+    fn old_option_files_without_a_time_zone_get_jakarta() {
+        let old: UploadOptions =
+            serde_json::from_str(r#"{"privacy":"private","publish_at":null,"synthetic":true}"#)
+                .unwrap();
+        assert_eq!(old.time_zone, "Asia/Jakarta");
     }
 
     /// A pretend YouTube that is busy processing for `busy` checks, then done, and records the
@@ -1342,6 +1527,8 @@ mod tests {
             upload: format!("{base}/upload"),
             thumbnails: format!("{base}/thumbnails"),
             videos: format!("{base}/videos"),
+            playlists: format!("{base}/playlists"),
+            playlist_items: format!("{base}/playlistItems"),
         }
     }
 
@@ -1433,6 +1620,7 @@ mod tests {
                 uploaded_at,
                 thumbnail_note: None,
                 made_for_kids: false,
+                playlist_note: None,
             },
         )
         .unwrap();

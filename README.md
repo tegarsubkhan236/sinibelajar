@@ -62,7 +62,11 @@ Dibuat sekali, gratis, sekitar 15 menit:
 3. Di **Credentials** buat **OAuth client ID** bertipe **Desktop app**. Salin Client ID dan Client secret.
 4. Di aplikasi: Pengaturan, isi kedua kunci itu, klik **Simpan kunci Google**, lalu **Hubungkan channel** dan setujui izin di browser.
 
-Selama aplikasi Google berstatus Testing, login berlaku sekitar 7 hari lalu perlu dihubungkan lagi. Video yang diunggah lewat API dari proyek yang belum diaudit Google dapat dibatasi ke Private oleh YouTube, apa pun pilihan Anda di aplikasi, sampai proyek itu lolos [audit kepatuhan](https://developers.google.com/youtube/v3/guides/quota_and_compliance_audits). Satu unggahan memakai kuota API harian (bawaan 10.000 unit).
+Selama aplikasi Google berstatus Testing, login berlaku sekitar 7 hari lalu perlu dihubungkan lagi. Video yang diunggah lewat API dari proyek yang belum diaudit Google dapat dibatasi ke Private oleh YouTube, apa pun pilihan Anda di aplikasi, sampai proyek itu lolos [audit kepatuhan](https://developers.google.com/youtube/v3/guides/quota_and_compliance_audits). Satu unggahan memakai kuota API harian (bawaan 10.000 unit); memasukkan video ke satu playlist memakai sekitar 50 unit lagi.
+
+Di langkah Unggah, **Jadwalkan** meminta tanggal, jam, dan zona waktu (WIB, WITA, atau WIT): video diunggah sebagai Pribadi lalu YouTube menayangkannya sebagai Publik pada waktu itu. Centang playlist channel yang diinginkan, dan video dimasukkan ke sana setelah diunggah atau diperbarui.
+
+Channel yang terhubung sebelum ada fitur playlist (sebelum 20 Desember 2026) perlu diputuskan lalu dihubungkan lagi sekali di Pengaturan, karena mengisi playlist butuh izin tambahan untuk mengelola akun YouTube. Daftar playlist tetap tampil tanpa itu, dan panel Unggah memberi tahu kalau izinnya belum ada.
 
 ## Memantau video
 

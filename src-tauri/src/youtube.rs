@@ -14,10 +14,13 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// Upload videos, and read the channel (name now, statistics later).
-pub const SCOPES: [&str; 2] = [
+/// Upload videos, read the channel (name, statistics, playlists), and put videos into the
+/// channel's playlists (`playlistItems.insert` needs `youtube.force-ssl`). A channel connected
+/// before playlists were added lacks the last one and has to be connected again for them.
+pub const SCOPES: [&str; 3] = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/youtube.force-ssl",
 ];
 
 /// How long the browser login may take before we give up.
@@ -35,6 +38,10 @@ pub struct Endpoints {
     pub upload: String,
     /// `thumbnails.set`, to give an uploaded video its picture.
     pub thumbnails: String,
+    /// `playlists.list`, the channel's own playlists.
+    pub playlists: String,
+    /// `playlistItems.list` / `.insert`, to put a video into a playlist.
+    pub playlist_items: String,
 }
 
 impl Default for Endpoints {
@@ -47,6 +54,8 @@ impl Default for Endpoints {
             revoke: "https://oauth2.googleapis.com/revoke".to_string(),
             upload: "https://www.googleapis.com/upload/youtube/v3/videos".to_string(),
             thumbnails: "https://www.googleapis.com/upload/youtube/v3/thumbnails/set".to_string(),
+            playlists: "https://www.googleapis.com/youtube/v3/playlists".to_string(),
+            playlist_items: "https://www.googleapis.com/youtube/v3/playlistItems".to_string(),
         }
     }
 }
@@ -68,6 +77,22 @@ pub struct Channel {
 pub struct Tokens {
     pub access_token: String,
     pub refresh_token: Option<String>,
+    /// The scopes Google granted, space separated, when it says.
+    pub scope: Option<String>,
+}
+
+impl Tokens {
+    /// Whether the grant lets the app put videos into playlists. A grant from before playlists
+    /// were added lacks it. When Google does not list the scopes, assume yes and let the call tell.
+    pub fn can_fill_playlists(&self) -> bool {
+        match &self.scope {
+            None => true,
+            Some(scope) => scope.split_whitespace().any(|s| {
+                s == "https://www.googleapis.com/auth/youtube.force-ssl"
+                    || s == "https://www.googleapis.com/auth/youtube"
+            }),
+        }
+    }
 }
 
 /// Result of a successful login.
@@ -288,6 +313,7 @@ pub fn parse_tokens(body: &Value) -> Result<Tokens, String> {
             .as_str()
             .filter(|t| !t.is_empty())
             .map(str::to_string),
+        scope: body["scope"].as_str().map(str::to_string),
     })
 }
 
@@ -344,6 +370,15 @@ pub fn access_token(
     client: &Client,
     refresh_token: &str,
 ) -> Result<String, String> {
+    fresh_tokens(ep, client, refresh_token).map(|t| t.access_token)
+}
+
+/// Like [`access_token`], with the granted scopes.
+pub fn fresh_tokens(
+    ep: &Endpoints,
+    client: &Client,
+    refresh_token: &str,
+) -> Result<Tokens, String> {
     token_request(
         ep,
         &[
@@ -353,7 +388,6 @@ pub fn access_token(
             ("grant_type", "refresh_token"),
         ],
     )
-    .map(|t| t.access_token)
 }
 
 /// Tells Google to forget the grant. Best effort: the caller removes its copy regardless.
@@ -466,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn auth_url_asks_for_offline_access_with_pkce_and_both_scopes() {
+    fn auth_url_asks_for_offline_access_with_pkce_and_all_scopes() {
         let url = auth_url(
             &Endpoints::default(),
             "abc.apps.googleusercontent.com",
@@ -486,6 +520,10 @@ mod tests {
         assert_eq!(q["access_type"], "offline");
         assert_eq!(q["prompt"], "consent");
         assert!(q["scope"].contains("youtube.upload") && q["scope"].contains("youtube.readonly"));
+        assert!(
+            q["scope"].contains("youtube.force-ssl"),
+            "playlists need it"
+        );
     }
 
     #[test]
@@ -519,6 +557,16 @@ mod tests {
             None
         );
         assert!(parse_tokens(&json!({"error": "x"})).is_err());
+
+        let old = parse_tokens(&json!({"access_token": "a",
+            "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"}))
+        .unwrap();
+        assert!(!old.can_fill_playlists(), "a grant from before playlists");
+        let new = parse_tokens(&json!({"access_token": "a",
+            "scope": "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl"}))
+        .unwrap();
+        assert!(new.can_fill_playlists());
+        assert!(parse_tokens(&json!({"access_token": "a"})).unwrap().can_fill_playlists());
 
         let c = parse_channel(
             &json!({"items": [{"id": "UC1", "snippet": {"title": "Belajar Bareng"}}]}),
@@ -601,6 +649,8 @@ mod tests {
             upload: format!("{base}/upload"),
             thumbnails: format!("{base}/thumbnails"),
             videos: format!("{base}/videos"),
+            playlists: format!("{base}/playlists"),
+            playlist_items: format!("{base}/playlistItems"),
         }
     }
 

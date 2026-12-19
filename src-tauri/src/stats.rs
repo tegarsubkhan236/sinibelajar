@@ -231,6 +231,7 @@ mod tests {
                         uploaded_at: *uploaded_at,
                         thumbnail_note: None,
                         made_for_kids: false,
+                        playlist_note: None,
                     },
                 )
                 .unwrap();

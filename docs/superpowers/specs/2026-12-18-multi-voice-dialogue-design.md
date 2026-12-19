@@ -12,18 +12,12 @@ No questions were asked back; these defaults were chosen and can be changed.
 - **Illustration = a Remotion component**, drawn once by Claude per actor and style with a fixed contract (`export default function Aktor(props: { bicara, ekspresi, arah })`, full body, transparent background, mouth moves while `bicara`). The renderer's `actor` mode validates it and writes a still for the UI. Scenes place it with `<Aktor id=... />` from `./aktor`; only `ekspresi`, `arah` and `style` are allowed. Drawing failures are notes, not step failures (the scene then draws the character itself from the description).
 - **Mouth follows the voice, not the scene code.** The audio step writes per-line timings; the render job carries them per scene (`lines: [{actor, from, to}]` in frames) and `AdeganPercakapan` sets `bicara`. So a new voice or a new actor drawing does not force Claude to rewrite scenes, except through the scene hash, which includes the cast (actor ids + drawing hashes).
 - **Voices.** Each actor has its own Fish Audio voice (picked with the same `VoicePicker`). A conversation scene is synthesized per line (cached by content hash like before) and joined with ffmpeg (0.35 s pause between lines). An actor without a voice stops the audio step with a clear message, rather than letting Fish pick a random voice per line.
-- **Lemo** (no voice): the cast step still runs (for the actor list and drawings in the app); the Lemo brief gets each character's name and looks and asks for a character sheet first.
 
-## Anime actors with Gemini (added 2026-12-18)
+## Anime actors (changed 2026-12-18)
 
-The user found code-drawn actors too plain and wants TV-anime quality, with original characters only.
-With a Gemini API key in Settings, the cast step asks Google's image model (Nano Banana, through
-generateContent) for one character sheet per actor, then per expression (biasa, senang, kaget,
-serius, sedih) a waist-up picture on a green screen made from the sheet and an edit with the mouth
-open: 11 pictures per actor, about $0.37 to $0.74 per actor at Google's listed prices. The green is
-removed in Rust. In the video the pictures move like a motion comic: the mouth picture swaps while the
-actor speaks, the body bobs a little, and the picture is mirrored to face left. There is no blinking.
-Without a key nothing changes: Claude draws the actor as code. Scene backgrounds stay drawn by Claude.
+A Gemini image option was tried first and then removed (its image API has no free tier). Anime
+actors are now pictures the user makes on a free image website from prompts the app shows, and
+uploads per actor; see "Actors" in `CLAUDE.md`.
 
 ## Not done
 

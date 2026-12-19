@@ -81,7 +81,7 @@ Tipografi: Inter variabel untuk semua teks, dibundel lewat `@fontsource-variable
 - Empat kartu ringkasan: jumlah workspace, jumlah project, video terunggah, total views.
 - Tabel project: nama, workspace, pipeline (enam batang kecil: hijau selesai, biru berjalan, abu belum, kuning perlu ulang), status berbentuk pil. Klik baris membuka project. Kosong: ajakan membuat workspace.
 
-**Workspace:** form aturan di kolom kiri, daftar project berbentuk tabel di kolom kanan. Fungsi tidak berubah (pemilih gaya, suara, mesin video, Lemo).
+**Workspace:** form aturan di kolom kiri, daftar project berbentuk tabel di kolom kanan. Fungsi tidak berubah.
 
 **Project:** header dengan nama, "Ekspor", dan "Jalankan semua". Di bawahnya stepper enam langkah horizontal (hijau selesai, biru dengan cincin untuk langkah yang dipilih, kuning perlu ulang, abu terkunci). Langkah yang dipilih tampil di panel kiri (petunjuk, progres, galat, tombol, isi seperti daftar adegan, caption, opsi unggah). Panel kanan adalah pratinjau: pemutar video dan ringkasan (gaya, ukuran, jumlah suara). Langkah awal yang dipilih: langkah yang sedang berjalan, kalau tidak ada yang pertama belum selesai, kalau semua selesai langkah terakhir.
 

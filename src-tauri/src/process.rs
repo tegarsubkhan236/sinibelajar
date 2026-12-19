@@ -13,6 +13,7 @@ use std::os::windows::process::CommandExt;
 
 /// Every child process goes through here so no console window flashes on Windows.
 pub fn command<S: AsRef<OsStr>>(program: S) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))] // only Windows sets a flag on it
     let mut cmd = Command::new(program);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW

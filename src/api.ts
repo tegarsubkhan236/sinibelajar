@@ -81,10 +81,14 @@ export interface StepState {
   error: string | null;
 }
 
+/** How a one-narrator narration is told: the workspace rules alone, or storytelling like 3D Shorts. */
+export type NarrationStyle = "biasa" | "cerita";
+
 export interface Project {
   id: string;
   name: string;
   prompt: string;
+  narration_style: NarrationStyle;
   steps: Record<Step, StepState>;
   fallback_scenes: number[];
   /** Uploaded as made for kids (YouTube Kids). Nothing else depends on it. */
@@ -318,6 +322,8 @@ export const api = {
   /** `data` is the picture file as a data URL; poses get their plain background cut. */
   uploadActorPicture: (workspace: string, id: string, slot: string, data: string) =>
     invoke<ActorView[]>("upload_actor_picture", { workspace, id, slot, data }),
+  setNarrationStyle: (workspace: string, project: string, style: NarrationStyle) =>
+    invoke<ProjectView>("set_narration_style", { workspace, project, style }),
   setCastRole: (workspace: string, project: string, speaker: string, actor: string) =>
     invoke<ProjectView>("set_cast_role", { workspace, project, speaker, actor }),
   listWorkspaces: () => invoke<Workspace[]>("list_workspaces"),

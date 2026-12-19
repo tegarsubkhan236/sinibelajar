@@ -2,7 +2,7 @@
 
 use crate::caption::{self, CaptionFile};
 use crate::jobs::{JobCtx, Jobs};
-use crate::model::{Actor, AudioTrack, Project, Scene, Step, Workspace};
+use crate::model::{Actor, AudioTrack, NarrationStyle, Project, Scene, Step, Workspace};
 use crate::narration::{self, NarrationFile};
 use crate::process::{self, ToolStatus};
 use crate::settings::{self, Settings};
@@ -402,6 +402,30 @@ pub fn set_cast_role(
 ) -> Result<ProjectView, String> {
     crate::cast::set_role(&state.store, &workspace, &project, &speaker, &actor)?;
     project_view(&state.store, &workspace, &project)
+}
+
+/// The user picks how the next narration of this project is told. Nothing becomes stale:
+/// the choice counts the next time the narration is written.
+#[tauri::command]
+pub fn set_narration_style(
+    state: State<'_, AppState>,
+    workspace: String,
+    project: String,
+    style: NarrationStyle,
+) -> Result<ProjectView, String> {
+    save_narration_style(&state.store, &workspace, &project, style)?;
+    project_view(&state.store, &workspace, &project)
+}
+
+pub fn save_narration_style(
+    store: &Store,
+    ws: &str,
+    id: &str,
+    style: NarrationStyle,
+) -> Result<(), String> {
+    let mut project = store.load_project(ws, id)?;
+    project.narration_style = style;
+    store.save_project(ws, &project)
 }
 
 /// Voices from the public Fish Audio library, for the workspace voice picker.
@@ -1035,6 +1059,16 @@ mod tests {
             .unwrap();
         let p = store.create_project(&ws.id, "P").unwrap();
         (dir, store, ws.id, p.id)
+    }
+
+    #[test]
+    fn the_narration_style_is_saved_and_marks_nothing_stale() {
+        let (_dir, store, ws, id) = setup();
+        let before = store.load_project(&ws, &id).unwrap();
+        save_narration_style(&store, &ws, &id, NarrationStyle::Cerita).unwrap();
+        let after = store.load_project(&ws, &id).unwrap();
+        assert_eq!(after.narration_style, NarrationStyle::Cerita);
+        assert_eq!(after.steps, before.steps);
     }
 
     #[test]

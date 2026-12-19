@@ -7,6 +7,7 @@ import {
   IMPLEMENTED,
   STEPS,
   type JobProgress,
+  type NarrationStyle,
   type ProjectView,
   type Step,
   type Workspace,
@@ -21,6 +22,19 @@ import { ThumbnailPanel } from "../components/ThumbnailPanel";
 import { UploadPanel } from "../components/UploadPanel";
 import { KidsSwitch } from "../components/KidsSwitch";
 import { formatDuration, initialStep, pipelineCells, previewFile } from "../lib/pipeline";
+
+const NARRATION_STYLES: { id: NarrationStyle; label: string; hint: string }[] = [
+  {
+    id: "biasa",
+    label: "Biasa",
+    hint: "Mengikuti aturan narasi workspace saja, seperti selama ini.",
+  },
+  {
+    id: "cerita",
+    label: "Cerita santai (gaya Shorts 3D)",
+    hint: "Dibuka dengan kail, menyapa \"kamu\", kalimat sangat pendek, tahap demi tahap dengan masalah lalu solusi, ditutup satu pertanyaan. Shorts 9:16 paling lama 3 menit.",
+  },
+];
 
 const COPY: Record<Step, { title: string; hint: string; run: string; rerun: string }> = {
   narration: {
@@ -118,6 +132,15 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
       () => undefined,
     );
   }, [ws]);
+
+  async function pickStyle(style: NarrationStyle) {
+    setError(null);
+    try {
+      setView(await api.setNarrationStyle(ws, id, style));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
 
   const busy = job !== null;
   const runningStep: Step | null = job && job.project === id ? job.step : null;
@@ -391,6 +414,29 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
               )}
               {step === "narration" && (
                 <>
+                  {workspace && !workspace.dialogue && (
+                    <fieldset className="upload-modes narration-styles">
+                      <legend>Gaya narasi</legend>
+                      {NARRATION_STYLES.map((g) => (
+                        <label key={g.id} className="upload-mode">
+                          <input
+                            type="radio"
+                            name="narration-style"
+                            checked={view.project.narration_style === g.id}
+                            disabled={running}
+                            onChange={() => void pickStyle(g.id)}
+                          />
+                          <span>
+                            {g.label}
+                            <small>{g.hint}</small>
+                          </span>
+                        </label>
+                      ))}
+                      {scenes.length > 0 && (
+                        <small className="muted">Gaya baru dipakai saat narasi dibuat lagi.</small>
+                      )}
+                    </fieldset>
+                  )}
                   <label className="field">
                     <span>Prompt narasi</span>
                     <textarea

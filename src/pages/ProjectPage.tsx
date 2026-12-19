@@ -20,7 +20,6 @@ import { useConfirm } from "../components/ConfirmDialog";
 import { ThumbnailPanel } from "../components/ThumbnailPanel";
 import { UploadPanel } from "../components/UploadPanel";
 import { KidsSwitch } from "../components/KidsSwitch";
-import { SongPanel } from "../components/SongPanel";
 import { formatDuration, initialStep, pipelineCells, previewFile } from "../lib/pipeline";
 
 const COPY: Record<Step, { title: string; hint: string; run: string; rerun: string }> = {
@@ -65,28 +64,6 @@ const COPY: Record<Step, { title: string; hint: string; run: string; rerun: stri
     hint: "Video akhir dan caption yang dipilih diunggah ke channel yang terhubung di Pengaturan.",
     run: "Unggah",
     rerun: "Unggah lagi",
-  },
-};
-
-/** A kids project is a song: the first step writes lyrics and the audio step uses the uploaded song. */
-const KIDS_COPY: Partial<Record<Step, { title: string; hint: string; run: string; rerun: string }>> = {
-  narration: {
-    title: "Lirik lagu",
-    hint: "Tulis tema lagunya, lalu Claude menulis lagu anak baru: judul, gaya musik, dan lirik per bagian (bait, reff), masing-masing dengan adegannya.",
-    run: "Buat lirik lagu",
-    rerun: "Buat ulang lirik lagu",
-  },
-  cast: {
-    title: "Aktor",
-    hint: "Lagu anak tidak memakai aktor, jadi langkah ini langsung selesai.",
-    run: "Lanjutkan",
-    rerun: "Lanjutkan lagi",
-  },
-  audio: {
-    title: "Lagu",
-    hint: "Lagunya Anda buat sendiri di AI Song Maker dari lirik dan gaya musik di bawah. Setelah diunggah, aplikasi memotongnya per bagian lagu untuk adegan dan lirik di layar.",
-    run: "Pakai lagu",
-    rerun: "Pakai ulang lagu",
   },
 };
 
@@ -321,7 +298,7 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
               ? project.steps.video.status !== "empty" && project.steps.audio.status === "done"
               : project.steps[before].status === "done");
           const running = job?.project === id && job.step === step;
-          const copy = (project.for_kids && KIDS_COPY[step]) || COPY[step];
+          const copy = COPY[step];
           return (
             <StepCard
               key={step}
@@ -357,15 +334,6 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
                   tick={tick}
                   onView={setView}
                 />
-              )}
-              {step === "audio" && view.song && (
-                <SongPanel ws={ws} id={id} view={view} song={view.song} busy={busy} onView={setView} />
-              )}
-              {step === "audio" && project.for_kids && !view.song && scenes.length > 0 && (
-                <p className="notice">
-                  Narasi project ini belum berupa lirik lagu. Jalankan ulang langkah pertama untuk menulis lirik
-                  lagu anak.
-                </p>
               )}
               {step === "audio" && view.audio.length > 0 && (
                 <ol className="tracks" aria-label="Suara per adegan">
@@ -424,39 +392,21 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
               {step === "narration" && (
                 <>
                   <label className="field">
-                    <span>{project.for_kids ? "Tema lagu" : "Prompt narasi"}</span>
+                    <span>Prompt narasi</span>
                     <textarea
                       rows={4}
                       value={prompt}
                       disabled={running}
-                      placeholder={
-                        project.for_kids
-                          ? "Contoh: Lagu tentang berhitung satu sampai sepuluh dengan buah-buahan."
-                          : "Contoh: Jelaskan bagaimana tumbuhan membuat makanannya sendiri."
-                      }
+                      placeholder="Contoh: Jelaskan bagaimana tumbuhan membuat makanannya sendiri."
                       onChange={(e) => setPrompt(e.target.value)}
                     />
                   </label>
-                  {view.song && (
-                    <p className="song-title">
-                      Lagu: <strong>{view.song.title}</strong>
-                    </p>
-                  )}
                   {scenes.length > 0 && (
                     <ol className="scenes" aria-label="Adegan">
                       {scenes.map((s, n) => (
                         <li key={n}>
                           <h4>{s.title || `Adegan ${n + 1}`}</h4>
-                          {s.sung && s.lines ? (
-                            <p className="lyrics">
-                              {s.lines.map((l, k) => (
-                                <span key={k}>
-                                  {l.text}
-                                  <br />
-                                </span>
-                              ))}
-                            </p>
-                          ) : s.lines && s.lines.length > 0 ? (
+                          {s.lines && s.lines.length > 0 ? (
                             <dl className="dialogue">
                               {s.lines.map((l, k) => (
                                 <div key={k} className="dialogue-line">
@@ -521,7 +471,7 @@ export function ProjectPage({ ws, id, go, job, tick, startJob }: Props) {
           <dl className="facts">
             <dt>Bentuk</dt>
             <dd>{workspace?.aspect ?? "–"}</dd>
-            <dt>{project.for_kids ? "Lagu" : "Suara"}</dt>
+            <dt>Suara</dt>
             <dd>
               {view.audio.length > 0
                 ? `${view.audio.length} file, ${formatDuration(audioSecs)}`

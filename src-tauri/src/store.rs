@@ -1,4 +1,4 @@
-use crate::model::{Project, StepStatus, Steps, Workspace};
+use crate::model::{Project, Step, StepStatus, Steps, Workspace};
 use serde::{Serialize, de::DeserializeOwned};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,6 +8,10 @@ const WORKSPACE_FILE: &str = "workspace.json";
 const PROJECT_FILE: &str = "project.json";
 /// The run record the removed Lemo engine left in a project whose video it made.
 const LEMO_RECORD_FILE: &str = "lemo.json";
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
+}
 
 /// Library on disk: `<root>/<workspace-id>/workspace.json` and
 /// `<root>/<workspace-id>/<project-id>/project.json`.
@@ -167,8 +171,6 @@ impl Store {
             steps: Steps::default(),
             fallback_scenes: Vec::new(),
             for_kids: false,
-            narration_for_kids: None,
-            caption_for_kids: None,
         };
         self.save_project(ws, &project)?;
         Ok(project)
@@ -178,7 +180,69 @@ impl Store {
         let dir = self.project_dir(ws, id)?;
         let mut project: Project = Self::read_json(&dir.join(PROJECT_FILE))?;
         Self::forget_lemo_film(&dir, &mut project)?;
+        Self::undo_audience_switch(&dir, &mut project)?;
         Ok(project)
+    }
+
+    /// For one day (Dec 19, 2026) ticking "Untuk anak" marked a finished narration and every
+    /// later step as needing a new run, and unticking did not undo it. Nothing else ever marks
+    /// the narration out of date, so a stale narration is that switch: the narration is done
+    /// again, and each later step too while its result is newer than what it was made from
+    /// (the first one that is not stays out of date, with everything after it).
+    fn undo_audience_switch(dir: &Path, project: &mut Project) -> Result<(), String> {
+        let steps = &mut project.steps;
+        if steps.narration.status != StepStatus::Stale {
+            return Ok(());
+        }
+        let narration = dir.join(crate::narration::FILE);
+        let Some(text) = modified(&narration) else {
+            return Ok(());
+        };
+        let cast = dir.join(crate::cast::FILE);
+        let audio = modified(&dir.join(crate::tts::AUDIO_FILE));
+        let video = modified(&dir.join("video.mp4"));
+        let finished = modified(&dir.join(crate::combine::FINAL_FILE));
+        let newer = |file: Option<SystemTime>, inputs: &[Option<SystemTime>]| {
+            file.is_some_and(|f| inputs.iter().all(|i| i.is_some_and(|i| f >= i)))
+        };
+        let speakers = Self::read_json::<crate::narration::NarrationFile>(&narration)
+            .map(|n| crate::narration::speakers(&n.scenes))
+            .unwrap_or_default();
+        let cast_time = modified(&cast);
+        let cast_ok = match cast_time {
+            Some(t) => t >= text,
+            // A plain narration has no speakers and its actor step writes nothing to compare.
+            None => speakers.is_empty(),
+        };
+        let after_cast: Vec<Option<SystemTime>> = [Some(text), cast_time]
+            .into_iter()
+            .filter(|t| t.is_some())
+            .collect();
+        let fresh = [
+            (Step::Cast, cast_ok),
+            (Step::Audio, newer(audio, &after_cast)),
+            (Step::Video, newer(video, &[audio])),
+            (Step::Combine, newer(finished, &[video, audio])),
+            (
+                Step::Caption,
+                newer(modified(&dir.join(crate::caption::FILE)), &[Some(text)]),
+            ),
+            (
+                Step::Upload,
+                newer(modified(&dir.join(crate::upload::RESULT_FILE)), &[finished]),
+            ),
+        ];
+        steps.narration.status = StepStatus::Done;
+        for (step, ok) in fresh {
+            let state = steps.get_mut(step);
+            if state.status == StepStatus::Stale {
+                if !ok {
+                    break;
+                }
+                state.status = StepStatus::Done;
+            }
+        }
+        Self::write_json(&dir.join(PROJECT_FILE), project)
     }
 
     /// The Lemo engine is gone, so a project whose video it made becomes a plain Remotion
@@ -211,7 +275,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Aspect, StepStatus, Workspace};
+    use crate::model::{Aspect, Step, StepStatus, Workspace};
     use std::fs;
 
     fn workspace(name: &str) -> Workspace {
@@ -239,6 +303,88 @@ mod tests {
             && id
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    }
+
+    /// A finished project whose steps the "Untuk anak" switch marked out of date (Dec 19).
+    fn switched(store: &Store, files: &[&str]) -> (String, String) {
+        let ws = store.save_workspace(workspace("Kiko")).unwrap();
+        let mut p = store.create_project(&ws.id, "Kupu-kupu").unwrap();
+        let dir = store.project_dir(&ws.id, &p.id).unwrap();
+        for name in files {
+            // Written one after another, as the steps do.
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            let body = if *name == "narration.json" {
+                r#"{"scenes":[{"title":"a","narration":"b","visual":"c"}]}"#
+            } else {
+                "{}"
+            };
+            fs::write(dir.join(name), body).unwrap();
+        }
+        for step in [
+            Step::Narration,
+            Step::Cast,
+            Step::Audio,
+            Step::Video,
+            Step::Combine,
+            Step::Caption,
+        ] {
+            p.steps.get_mut(step).status = StepStatus::Stale;
+        }
+        store.save_project(&ws.id, &p).unwrap();
+        (ws.id, p.id)
+    }
+
+    #[test]
+    fn steps_marked_out_of_date_by_the_kids_switch_come_back() {
+        let (_dir, store) = store();
+        let (ws, id) = switched(
+            &store,
+            &[
+                "narration.json",
+                "audio.json",
+                "video.mp4",
+                "final.mp4",
+                "caption.json",
+            ],
+        );
+        let p = store.load_project(&ws, &id).unwrap();
+        for step in [
+            Step::Narration,
+            Step::Cast,
+            Step::Audio,
+            Step::Video,
+            Step::Combine,
+            Step::Caption,
+        ] {
+            assert_eq!(p.steps.get(step).status, StepStatus::Done, "{step:?}");
+        }
+        assert_eq!(p.steps.upload.status, StepStatus::Empty);
+        // Saved, so it happens once.
+        let saved: Project =
+            Store::read_json(&store.project_dir(&ws, &id).unwrap().join(PROJECT_FILE)).unwrap();
+        assert_eq!(saved.steps, p.steps);
+    }
+
+    #[test]
+    fn a_step_older_than_its_input_stays_out_of_date_with_the_rest() {
+        let (_dir, store) = store();
+        // The video was made before the latest voice.
+        let (ws, id) = switched(
+            &store,
+            &[
+                "narration.json",
+                "video.mp4",
+                "audio.json",
+                "final.mp4",
+                "caption.json",
+            ],
+        );
+        let p = store.load_project(&ws, &id).unwrap();
+        assert_eq!(p.steps.narration.status, StepStatus::Done);
+        assert_eq!(p.steps.audio.status, StepStatus::Done);
+        assert_eq!(p.steps.video.status, StepStatus::Stale);
+        assert_eq!(p.steps.combine.status, StepStatus::Stale);
+        assert_eq!(p.steps.caption.status, StepStatus::Stale);
     }
 
     #[test]

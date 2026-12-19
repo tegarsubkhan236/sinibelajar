@@ -51,9 +51,6 @@ pub fn dialogue_block(actors: &[Actor]) -> String {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NarrationFile {
     pub scenes: Vec<Scene>,
-    /// Set when the narration is a kids song (the scenes are its parts).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub song: Option<crate::song::SongInfo>,
 }
 
 /// The text sent to the AI. User text is copied verbatim.
@@ -183,7 +180,7 @@ pub fn run_with(
 
     (ctx.progress)(0.95, "Menyimpan narasi");
     let path = store.project_dir(ws, id)?.join(FILE);
-    Store::write_json(&path, &NarrationFile { scenes, song: None })?;
+    Store::write_json(&path, &NarrationFile { scenes })?;
     (ctx.progress)(1.0, "Narasi selesai");
     Ok(())
 }

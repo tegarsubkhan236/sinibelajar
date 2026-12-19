@@ -16,15 +16,9 @@ Aplikasi desktop (Windows) untuk membuat video animasi edukasi. Anda hanya menul
 
 Mengubah langkah sebelumnya menandai langkah sesudahnya "usang" sampai dijalankan ulang.
 
-## Video anak: lagu
+## Video untuk anak
 
-Nyalakan "Untuk anak (YouTube Kids)" di project, maka videonya berupa lagu anak, tanpa narasi dan tanpa suara Fish Audio:
-
-1. **Lirik lagu**: tulis tema lagunya, lalu Claude menulis lagu anak baru (judul, gaya musik, lirik per bagian). Lagu anak terkenal tidak dipakai karena hak ciptanya masih berlaku.
-2. **Lagu**: salin gaya musik dan lirik, buat lagunya di [AI Song Maker](https://www.aisongmaker.io/id/tools/lyrics-to-song) ("Lirik ke Lagu"), unduh, lalu unggah filenya. Aplikasi menebak kapan tiap bagian mulai dinyanyikan; dengarkan lagunya lalu betulkan detiknya, kemudian tekan "Pakai lagu".
-3. Video, gabung, caption, dan unggah berjalan seperti biasa. Lirik muncul di layar per baris (waktunya perkiraan di dalam tiap bagian), dan video diunggah sebagai "dibuat untuk anak".
-
-Menurut halaman harga AI Song Maker (19 Des 2026), lagu dari paket gratis hanya untuk pemakaian pribadi nonkomersial dan harus mencantumkan AI Song Maker; untuk video yang dimonetisasi perlu paket berbayar (Basic mulai $10,49 per bulan).
+Centang "Untuk anak (YouTube Kids)" di project atau di panel Unggah untuk menandai video sebagai "dibuat untuk anak" saat diunggah. Isi video tidak berubah dan tidak ada langkah yang perlu dibuat ulang. Satu channel bisa berisi video biasa dan video anak.
 
 ## Gaya animasi: Dunia 3D
 

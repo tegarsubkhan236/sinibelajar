@@ -129,17 +129,10 @@ pub struct Project {
     /// Indexes of scenes rendered with the fallback template.
     #[serde(default)]
     pub fallback_scenes: Vec<usize>,
-    /// The video is made for kids (YouTube's "made for kids", the pool YouTube Kids picks
-    /// from): the narration, scenes, caption and thumbnail follow the rules in `kids`, and
-    /// the upload declares it.
+    /// The video is marked made for kids (YouTube's "made for kids", the pool YouTube Kids
+    /// picks from) when it is uploaded. Nothing else depends on it.
     #[serde(default)]
     pub for_kids: bool,
-    /// Which audience the current narration was written for (`None`: before this existed).
-    #[serde(default)]
-    pub narration_for_kids: Option<bool>,
-    /// Same, for the caption.
-    #[serde(default)]
-    pub caption_for_kids: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -150,13 +143,8 @@ pub struct Scene {
     pub narration: String,
     pub visual: String,
     /// The spoken lines of a conversation, in order. Empty for a plain narrator scene.
-    /// In a kids song (`sung`): one line per lyric line, all spoken by [`NARRATOR`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<Line>,
-    /// A part of a kids song (verse, chorus...): the lines are sung by the uploaded song,
-    /// not read by Fish Audio. See `song.rs`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub sung: bool,
 }
 
 /// The name the narration writer uses for lines that no actor speaks.

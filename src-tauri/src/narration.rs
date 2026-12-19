@@ -51,6 +51,9 @@ pub fn dialogue_block(actors: &[Actor]) -> String {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NarrationFile {
     pub scenes: Vec<Scene>,
+    /// Set when the narration is a kids song (the scenes are its parts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song: Option<crate::song::SongInfo>,
 }
 
 /// The text sent to the AI. User text is copied verbatim.
@@ -161,9 +164,6 @@ pub fn run_with(
 
     (ctx.progress)(0.05, "Meminta narasi dari Claude…");
     let mut input = build_input(&workspace, &project.prompt);
-    if project.for_kids {
-        input.push_str(crate::kids::NARRATION);
-    }
     if workspace.dialogue {
         input.push_str(&dialogue_block(&crate::actors::load(store, ws)?));
     }
@@ -183,7 +183,7 @@ pub fn run_with(
 
     (ctx.progress)(0.95, "Menyimpan narasi");
     let path = store.project_dir(ws, id)?.join(FILE);
-    Store::write_json(&path, &NarrationFile { scenes })?;
+    Store::write_json(&path, &NarrationFile { scenes, song: None })?;
     (ctx.progress)(1.0, "Narasi selesai");
     Ok(())
 }
@@ -277,23 +277,6 @@ mod tests {
         assert!(input.contains("Jelaskan \"sel\"\ndan `atom`"));
         assert!(input.contains("Indonesia"));
         assert!(input.contains("gaya datar dan bersih"));
-    }
-
-    #[test]
-    fn a_kids_project_asks_for_a_narration_for_children() {
-        for kids in [false, true] {
-            let (_dir, store, ws, id) = setup("Jelaskan fotosintesis");
-            let mut p = store.load_project(&ws, &id).unwrap();
-            p.for_kids = kids;
-            store.save_project(&ws, &p).unwrap();
-            let seen = std::cell::RefCell::new(String::new());
-            run_with(&store, &ws, &id, &ctx(), |input, _| {
-                *seen.borrow_mut() = input.to_string();
-                Ok(two_scenes())
-            })
-            .unwrap();
-            assert_eq!(seen.borrow().contains(crate::kids::NARRATION), kids);
-        }
     }
 
     #[test]

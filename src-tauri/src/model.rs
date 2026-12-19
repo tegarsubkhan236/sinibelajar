@@ -150,8 +150,13 @@ pub struct Scene {
     pub narration: String,
     pub visual: String,
     /// The spoken lines of a conversation, in order. Empty for a plain narrator scene.
+    /// In a kids song (`sung`): one line per lyric line, all spoken by [`NARRATOR`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<Line>,
+    /// A part of a kids song (verse, chorus...): the lines are sung by the uploaded song,
+    /// not read by Fish Audio. See `song.rs`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sung: bool,
 }
 
 /// The name the narration writer uses for lines that no actor speaks.

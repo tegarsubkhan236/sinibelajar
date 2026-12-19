@@ -1,4 +1,4 @@
-//! Rules for a project made for kids (YouTube's "made for kids"; YouTube Kids picks from these
+//! Rules for a project made for kids (its content is a song, see `song.rs`) (YouTube's "made for kids"; YouTube Kids picks from these
 //! videos). Sources, checked Dec 18, 2026:
 //! - Made-for-kids videos have no comments, notification bell, cards, end screens or
 //!   personalized ads: <https://support.google.com/youtube/answer/9632097>
@@ -8,19 +8,19 @@
 //! - Upload: `status.selfDeclaredMadeForKids` must be true for such a video (Developer
 //!   Policies III.J.2.2.b): <https://developers.google.com/youtube/terms/developer-policies>
 
-/// Added to the narration prompt.
-pub const NARRATION: &str = "\n\nPENONTON: ANAK-ANAK (video \"made for kids\" untuk YouTube Kids). Aturan ini \
+/// Added to the song prompt (a kids project is a song, see `song.rs`).
+pub const SONG: &str = "\n\nPENONTON: ANAK-ANAK (video \"made for kids\" untuk YouTube Kids). Aturan ini \
 wajib dan menang atas aturan lain:\n\
-- Untuk anak usia sekitar 6 sampai 12 tahun: kata sehari-hari, kalimat pendek, satu gagasan per kalimat; \
-istilah sulit dijelaskan dengan contoh yang dekat dengan anak.\n\
+- Untuk anak usia sekitar 3 sampai 10 tahun: kata sehari-hari yang dikenal anak, kalimat pendek, satu \
+gagasan per baris.\n\
 - Nada ramah, hangat, dan menyemangati. Tidak menakut-nakuti, tidak mengejek, tanpa kekerasan, darah, \
-atau hal menyeramkan yang detail.\n\
-- Jangan menyuruh anak mencoba hal berbahaya (api, listrik, bahan kimia, benda tajam, ketinggian, air \
-dalam). Kalau ada percobaan, sebut jelas bahwa harus ditemani orang dewasa.\n\
+atau hal menyeramkan.\n\
+- Jangan mengajak anak mencoba hal berbahaya (api, listrik, bahan kimia, benda tajam, ketinggian, air \
+dalam).\n\
 - Tanpa merek, produk, iklan, ajakan membeli, tautan, atau alamat situs.\n\
 - Jangan meminta data pribadi (nama, alamat, sekolah, foto) dan jangan mengajak berkomentar atau \
 menyalakan lonceng notifikasi (YouTube mematikan keduanya di video anak).\n\
-- Informasi harus benar; kalau ada yang belum pasti, katakan dengan sederhana.";
+- Isi yang diajarkan (angka, warna, hewan, kebiasaan baik) harus benar.";
 
 /// Added to the scene style rules (scenes and the 3D thumbnail).
 pub const VISUAL: &str = "\n\nPENONTON: ANAK-ANAK. Gambar harus ramah anak: warna cerah dan lembut, \
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn rules_say_what_youtube_turns_off() {
-        assert!(NARRATION.contains("orang dewasa"));
+        assert!(SONG.contains("berbahaya") && SONG.contains("tautan"));
         assert!(CAPTION.contains("komentar") && CAPTION.contains("notifikasi"));
         assert!(VISUAL.contains("ramah anak"));
     }

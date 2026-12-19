@@ -99,8 +99,36 @@ export interface Scene {
   title: string;
   narration: string;
   visual: string;
-  /** The conversation of this scene, in speaking order; empty for a plain narration. */
+  /** The conversation of this scene, in speaking order; empty for a plain narration. In a kids song: its lyric lines. */
   lines?: Line[];
+  /** A part of a kids song (verse, chorus...), sung by the uploaded song. */
+  sung?: boolean;
+}
+
+/** The song the user uploaded for a kids project (`lagu.json`). */
+export interface SongFile {
+  file: string;
+  duration_secs: number;
+  /** Which lyrics the song was made for. */
+  lyrics: string;
+  /** Second at which each part starts being sung. */
+  starts: number[];
+  /** Second at which the singing ends. */
+  end_secs: number;
+  /** The seconds are the app's guess. */
+  estimated: boolean;
+}
+
+/** A kids project is a song: lyrics and style to paste into AI Song Maker, and the uploaded song. */
+export interface SongView {
+  title: string;
+  style: string;
+  /** Lyrics with [Verse 1] / [Chorus] tags. */
+  lyrics: string;
+  site: string;
+  upload: SongFile | null;
+  /** The uploaded song was made for other lyrics. */
+  outdated: boolean;
 }
 
 export interface AudioTrack {
@@ -127,6 +155,8 @@ export interface ProjectView {
   youtube_video: Uploaded | null;
   cast: CastFile;
   thumbnail: ThumbnailView;
+  /** The kids song; null for a narration. */
+  song: SongView | null;
 }
 
 /** Where the thumbnail came from: the user's own picture, the 3D scene, the title template or a plain video frame. */
@@ -306,6 +336,11 @@ export const api = {
   refreshChannelVideos: () => invoke<ChannelReport>("refresh_channel_videos"),
   setProjectAudience: (workspace: string, project: string, forKids: boolean) =>
     invoke<ProjectView>("set_project_audience", { workspace, project, forKids }),
+  /** `data` is the song file as a data URL. */
+  uploadSong: (workspace: string, project: string, data: string) =>
+    invoke<ProjectView>("upload_song", { workspace, project, data }),
+  saveSongTiming: (workspace: string, project: string, starts: number[], end: number) =>
+    invoke<ProjectView>("save_song_timing", { workspace, project, starts, end }),
   saveUploadOptions: (workspace: string, project: string, options: UploadOptions) =>
     invoke<UploadOptions>("save_upload_options", { workspace, project, options }),
   saveCaption: (workspace: string, project: string, caption: CaptionFile) =>

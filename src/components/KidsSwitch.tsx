@@ -34,15 +34,20 @@ export function KidsSwitch({ project, busy, onChange }: Props) {
         <span>
           Untuk anak (YouTube Kids)
           <small>
-            Narasi, adegan, caption, dan thumbnail mengikuti aturan konten anak, lalu video diunggah sebagai
-            "dibuat untuk anak". YouTube lalu mematikan komentar, lonceng notifikasi, kartu dan layar akhir,
-            iklan yang dipersonalisasi, serta simpan ke playlist. Channel tetap satu.
+            Video anak berupa lagu: Claude menulis lirik lagu baru, Anda membuat lagunya di AI Song Maker lalu
+            mengunggahnya, tanpa narasi dan tanpa suara Fish Audio. Adegan, caption, dan thumbnail mengikuti
+            aturan konten anak, lalu video diunggah sebagai "dibuat untuk anak". YouTube lalu mematikan
+            komentar, lonceng notifikasi, kartu dan layar akhir, iklan yang dipersonalisasi, serta simpan ke
+            playlist. Channel tetap satu.
           </small>
         </span>
       </label>
       {(narrationOff || captionOff) && (
         <p className="notice" role="status">
-          {narrationOff && `Narasi ditulis untuk ${audience(!kids)}. Jalankan ulang Narasi agar sesuai. `}
+          {narrationOff &&
+            (kids
+              ? "Yang ada sekarang narasi untuk penonton umum, bukan lirik lagu. Jalankan ulang langkah pertama untuk menulis lirik lagu. "
+              : "Yang ada sekarang lirik lagu anak. Jalankan ulang Narasi untuk menulis narasi biasa. ")}
           {captionOff && `Caption ditulis untuk ${audience(!kids)}. Jalankan ulang Caption agar sesuai.`}
         </p>
       )}

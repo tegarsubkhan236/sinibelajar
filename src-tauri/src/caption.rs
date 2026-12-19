@@ -301,12 +301,14 @@ mod tests {
                 narration: "Tumbuhan butuh air.".to_string(),
                 visual: "v".to_string(),
                 lines: Vec::new(),
+                sung: false,
             },
             Scene {
                 title: "Hasil".to_string(),
                 narration: "Lalu menjadi gula.".to_string(),
                 visual: "v".to_string(),
                 lines: Vec::new(),
+                sung: false,
             },
         ]
     }
@@ -423,7 +425,10 @@ mod tests {
             let pdir = store.project_dir(&ws.id, &p.id).unwrap();
             Store::write_json(
                 &pdir.join(narration::FILE),
-                &NarrationFile { scenes: scenes() },
+                &NarrationFile {
+                    scenes: scenes(),
+                    song: None,
+                },
             )
             .unwrap();
         }

@@ -298,7 +298,13 @@ pub fn build_scene_input(
     previous_error: Option<&str>,
 ) -> String {
     let (width, height) = w.aspect.size();
-    let said = if s.lines.is_empty() {
+    let said = if s.sung {
+        format!(
+            "Bagian lagu anak (dinyanyikan; aplikasi menampilkan liriknya di layar, jadi jangan menulis \
+             lirik di adegan). Lirik bagian ini:\n{}",
+            s.narration
+        )
+    } else if s.lines.is_empty() {
         format!("Narasi: {}", s.narration)
     } else {
         format!("Percakapan (urutan bicara):\n{}", s.narration)
@@ -713,6 +719,7 @@ mod tests {
             narration: format!("Narasi {title}."),
             visual: format!("Visual {title}"),
             lines: Vec::new(),
+            sung: false,
         }
     }
 
@@ -1057,6 +1064,7 @@ mod tests {
         let pdir = store.project_dir(&ws.id, &p.id).unwrap();
         let file = NarrationFile {
             scenes: titles.iter().map(|t| scene(t)).collect(),
+            song: None,
         };
         Store::write_json(&pdir.join(narration::FILE), &file).unwrap();
         let tracks: Vec<AudioTrack> = seconds

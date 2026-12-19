@@ -5,13 +5,14 @@ Aplikasi desktop (Windows) untuk membuat video animasi edukasi. Anda hanya menul
 ## Cara kerja
 
 1. **Workspace** menyimpan aturan prompt (narasi, gaya visual, bahasa, rasio video, suara). Setiap **project** di dalamnya memakai aturan itu.
-2. Di project, jalankan enam langkah berurutan:
+2. Di project, jalankan tujuh langkah berurutan:
    1. **Narasi**: Claude menyusun adegan dari prompt Anda.
-   2. **Suara**: Fish Audio membacakan tiap adegan.
-   3. **Video**: Claude menulis animasi (kode Remotion) per adegan, lalu dirender di komputer ini. Durasi tiap adegan mengikuti suaranya.
-   4. **Gabung**: ffmpeg menyatukan video dan suara menjadi `final.mp4`.
-   5. **Caption**: Claude menulis tiga pilihan judul, hook, deskripsi, dan hashtag untuk memposting video. Anda pilih satu, edit, lalu salin.
-   6. **Unggah**: video akhir dan caption terpilih diunggah ke channel YouTube yang terhubung. Pilih Pribadi, Tidak publik, Publik, atau jadwalkan tayang.
+   2. **Aktor**: hanya untuk workspace dengan "Percakapan antar tokoh". Tiap tokoh dihubungkan ke aktor workspace (penampilan, sifat, suara Fish Audio sendiri) dan digambar. Untuk narasi biasa langkah ini langsung selesai.
+   3. **Suara**: Fish Audio membacakan tiap adegan (pada percakapan, tiap kalimat dengan suara aktornya).
+   4. **Video**: Claude menulis animasi (kode Remotion) per adegan, lalu dirender di komputer ini. Durasi tiap adegan mengikuti suaranya.
+   5. **Gabung**: ffmpeg menyatukan video dan suara menjadi `final.mp4`.
+   6. **Caption**: Claude menulis tiga pilihan judul, hook, deskripsi, dan hashtag untuk memposting video. Anda pilih satu, edit, lalu salin.
+   7. **Unggah**: video akhir dan caption terpilih diunggah ke channel YouTube yang terhubung. Pilih Pribadi, Tidak publik, Publik, atau jadwalkan tayang.
 3. Hasil: video 720p, 30 fps (16:9, 9:16 atau 1:1).
 
 Mengubah langkah sebelumnya menandai langkah sesudahnya "usang" sampai dijalankan ulang.
@@ -28,7 +29,7 @@ Menurut halaman harga AI Song Maker (19 Des 2026), lagu dari paket gratis hanya 
 
 ## Gaya animasi: Dunia 3D
 
-Semua video memakai satu gaya, **Dunia 3D**, seperti video penjelas di YouTube Shorts: kota, tanah, air, dan potongan tanah 3D dengan kamera yang bergerak pelan, judul kecil di pojok kiri atas, label penunjuk, kartu angka, dan teks kuning besar kata demi kata yang mengikuti suara. Pilihan 13 gaya sudah dihapus.
+Semua video memakai satu gaya, **Dunia 3D**, seperti video penjelas di YouTube Shorts: kota, tanah, air, dan potongan tanah 3D dengan kamera yang bergerak pelan, judul kecil di pojok kiri atas, label penunjuk, kartu angka, dan teks kuning besar kata demi kata yang mengikuti suara.
 
 - Semua benda 3D dibuat dari kode (bentuk dasar dan tekstur yang dihitung), tanpa file model, gambar, atau font dari luar, jadi tidak ada lisensi aset.
 - Teks kata demi kata dibuat aplikasi dari narasi. Fish Audio tidak memberi waktu per kata, jadi waktunya diperkirakan dari panjang kata; pada percakapan, tiap kalimat tetap mengikuti waktu suaranya sendiri.
@@ -39,14 +40,14 @@ Semua video memakai satu gaya, **Dunia 3D**, seperti video penjelas di YouTube S
 
 Claude membaca panduan gaya, contoh adegan, dan skill Remotion sebelum menulis tiap adegan. Pembacaan dibatasi hanya ke folder itu. Di **Pengaturan** ada sakelar "Claude membaca skill" (aktif secara bawaan); bila dimatikan, isi file yang sama ditempel ke prompt tanpa alat apa pun. Catatan biaya (diukur pada satu adegan kecil, sebelum gaya 3D): mode membaca sekitar $0,068, 5 giliran, 7,5 detik; mode tempel sekitar $0,0066, 2 giliran, 3,9 detik.
 
-## Lemo dan Lottie sudah dihapus
+## Fitur yang sudah dihapus
 
-Semua video dibuat dengan Remotion. Mesin Lemo (sinematik) dan aset Lottie (LottieFiles) sudah dihapus dari aplikasi.
+Mesin Lemo (sinematik), aset Lottie (LottieFiles), gambar aktor dari Gemini, dan pilihan 13 gaya animasi sudah dihapus. Semua video dibuat dengan Remotion dalam gaya Dunia 3D.
 
-- Workspace yang dulu memakai Lemo otomatis memakai Remotion.
+- Workspace dan project lama tetap terbuka. Workspace yang dulu memakai Lemo otomatis memakai Remotion.
 - Project yang videonya dibuat dengan Lemo perlu dibuat videonya lagi: jalankan **Suara** (bila belum ada), **Video**, lalu **Gabung**. Narasi dan aktor tetap.
 - Adegan yang dulu memakai animasi Lottie ditulis ulang saat video dibuat lagi. Video yang sudah jadi tidak berubah sampai dibuat ulang.
-- Sisa lama yang tidak dipakai lagi dan boleh Anda hapus sendiri: folder `lemo-opuscar` dan `lottie` di `%APPDATA%\com.tegarsubkhan236.sinibelajar\`, dan entri `lottiefiles-refresh-token` di Windows Credential Manager (Kredensial Windows).
+- Sisa lama yang tidak dipakai lagi dan boleh Anda hapus sendiri: folder `lemo-opuscar` dan `lottie` di `%APPDATA%\com.tegarsubkhan236.sinibelajar\`, serta entri `lottiefiles-refresh-token` dan `gemini.sinibelajar` di Windows Credential Manager (Kredensial Windows). Kunci Gemini juga bisa dicabut di Google AI Studio.
 
 ## Daftar suara
 
@@ -90,7 +91,13 @@ Kalau videonya belum berubah sejak diunggah, tombol di langkah Unggah menjadi **
 
 ## Thumbnail
 
-Setelah video atau gabungan selesai, aplikasi membuat thumbnail (`thumbnail.jpg`) sendiri tanpa memakai token Claude: satu frame dari video dipilih, lalu judul caption ditulis besar di atasnya dengan template tetap. Gambar ini tampil sebagai sampul pemutar, ikut di paket ekspor, dan dipasang ke YouTube saat mengunggah. YouTube hanya menerima thumbnail kustom dari channel yang sudah diverifikasi (nomor telepon); kalau ditolak, video tetap terunggah dan alasannya ditampilkan.
+Aplikasi membuat thumbnail (`thumbnail.jpg`) sendiri. Urutannya, yang pertama berhasil yang dipakai:
+
+1. Gambar Anda sendiri, bila diunggah di panel Thumbnail project.
+2. Gambar 3D: setelah langkah Caption, Claude merancang satu adegan Dunia 3D khusus thumbnail dengan 2-5 kata teks besar (sekitar $0,01-0,04 per rancangan). Teksnya bisa Anda ubah tanpa biaya Claude; "Buat ulang gambar 3D" meminta rancangan baru.
+3. Bila gagal: satu frame dari video dengan judul caption di atasnya.
+
+Ukurannya 1920x1080, atau 1080x1920 untuk Shorts. Gambar ini tampil sebagai sampul pemutar, ikut di paket ekspor, dan dipasang ke YouTube saat mengunggah. YouTube hanya menerima thumbnail kustom dari channel yang sudah diverifikasi (nomor telepon); kalau ditolak, video tetap terunggah dan alasannya ditampilkan.
 
 ## Menjalankan
 

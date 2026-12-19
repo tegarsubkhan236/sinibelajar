@@ -298,7 +298,13 @@ pub fn build_scene_input(
     previous_error: Option<&str>,
 ) -> String {
     let (width, height) = w.aspect.size();
-    let said = if s.lines.is_empty() {
+    let said = if s.sung {
+        format!(
+            "Bagian lagu anak (dinyanyikan; aplikasi menampilkan liriknya di layar, jadi jangan menulis \
+             lirik di adegan). Lirik bagian ini:\n{}",
+            s.narration
+        )
+    } else if s.lines.is_empty() {
         format!("Narasi: {}", s.narration)
     } else {
         format!("Percakapan (urutan bicara):\n{}", s.narration)
@@ -526,14 +532,20 @@ pub fn run_with(
         return Err("Suara tidak cocok dengan narasi. Buat suara ulang.".to_string());
     }
     // Missing style files stop the job here, before any Claude call.
-    let style = style_block(&workspace, mode, root)?;
+    let for_kids = store.load_project(ws, id)?.for_kids;
+    let style = format!(
+        "{}{}",
+        style_block(&workspace, mode, root)?,
+        crate::kids::visual(for_kids)
+    );
+    let base_key = format!("{}{}", style_key(root), crate::kids::key(for_kids));
     let cast = cast_info(store, ws, id, &file.scenes)?;
     let (style, key) = if cast.block.is_empty() {
-        (style, style_key(root))
+        (style, base_key)
     } else {
         (
             format!("{style}\n\n{}", cast.block),
-            format!("{}\0{}", style_key(root), cast.key),
+            format!("{base_key}\0{}", cast.key),
         )
     };
     check_cancelled(ctx)?;
@@ -707,6 +719,7 @@ mod tests {
             narration: format!("Narasi {title}."),
             visual: format!("Visual {title}"),
             lines: Vec::new(),
+            sung: false,
         }
     }
 
@@ -1051,6 +1064,7 @@ mod tests {
         let pdir = store.project_dir(&ws.id, &p.id).unwrap();
         let file = NarrationFile {
             scenes: titles.iter().map(|t| scene(t)).collect(),
+            song: None,
         };
         Store::write_json(&pdir.join(narration::FILE), &file).unwrap();
         let tracks: Vec<AudioTrack> = seconds
@@ -1151,6 +1165,50 @@ mod tests {
         assert!(job["scenes"][1]["file"].is_null());
         assert_eq!(job["width"], 1280);
         assert_eq!(job["height"], 720);
+    }
+
+    #[test]
+    fn switching_a_project_to_kids_writes_its_scenes_again_with_the_kids_rules() {
+        let (_dir, store, ws, id) = setup(&["Satu", "Dua"], &[1.0, 2.0]);
+        let go = |asked: &RefCell<Vec<String>>| {
+            run_with(
+                &store,
+                &ws,
+                &id,
+                &ok_ctx(),
+                &real_root(),
+                StyleMode::Paste,
+                |input| {
+                    asked.borrow_mut().push(input.to_string());
+                    fake_ai(input)
+                },
+                fake_check,
+                fake_render,
+            )
+            .unwrap();
+        };
+        let first = RefCell::new(Vec::new());
+        go(&first);
+        assert_eq!(first.borrow().len(), 2);
+        assert!(
+            first
+                .borrow()
+                .iter()
+                .all(|i| !i.contains(crate::kids::VISUAL))
+        );
+
+        let mut p = store.load_project(&ws, &id).unwrap();
+        p.for_kids = true;
+        store.save_project(&ws, &p).unwrap();
+        let second = RefCell::new(Vec::new());
+        go(&second);
+        assert_eq!(second.borrow().len(), 2, "both scenes are written again");
+        assert!(
+            second
+                .borrow()
+                .iter()
+                .all(|i| i.contains(crate::kids::VISUAL))
+        );
     }
 
     #[test]

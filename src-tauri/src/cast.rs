@@ -509,12 +509,13 @@ mod tests {
             narration: narration::lines_as_text(&lines),
             visual: "v".into(),
             lines,
+            sung: false,
         }];
         let path = store
             .project_dir(&ws.id, &p.id)
             .unwrap()
             .join(narration::FILE);
-        Store::write_json(&path, &NarrationFile { scenes }).unwrap();
+        Store::write_json(&path, &NarrationFile { scenes, song: None }).unwrap();
         (dir, store, ws.id, p.id)
     }
 
@@ -787,11 +788,13 @@ mod tests {
             narration: "Halo.".into(),
             visual: "v".into(),
             lines: Vec::new(),
+            sung: false,
         };
         Store::write_json(
             &path,
             &NarrationFile {
                 scenes: vec![plain],
+                song: None,
             },
         )
         .unwrap();

@@ -51,6 +51,18 @@ fn visual_rules_without_old_default<'de, D: serde::Deserializer<'de>>(d: D) -> R
     Ok(if text.trim() == OLD_DEFAULT_VISUAL_RULES { String::new() } else { text })
 }
 
+/// The narration style picked per project before the narration is written. A conversation
+/// workspace keeps its own form whatever is picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NarrationStyle {
+    /// The narration rules of the workspace alone, as before the choice existed.
+    #[default]
+    Biasa,
+    /// Storytelling like 3D explainer Shorts (`narration::GAYA_CERITA`).
+    Cerita,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Step {
@@ -125,6 +137,9 @@ pub struct Project {
     pub id: String,
     pub name: String,
     pub prompt: String,
+    /// How a one-narrator narration is told. Files from before the choice load as `Biasa`.
+    #[serde(default)]
+    pub narration_style: NarrationStyle,
     pub steps: Steps,
     /// Indexes of scenes rendered with the fallback template.
     #[serde(default)]
@@ -203,6 +218,23 @@ pub struct LineTiming {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_from_before_the_style_choice_loads_with_the_usual_style() {
+        let mut old = serde_json::json!({
+            "id": "p",
+            "name": "n",
+            "prompt": "x",
+            "steps": Steps::default(),
+        });
+        old.as_object_mut().unwrap().remove("narration_style");
+        let p: Project = serde_json::from_value(old).unwrap();
+        assert_eq!(p.narration_style, NarrationStyle::Biasa);
+        assert_eq!(
+            serde_json::to_string(&NarrationStyle::Cerita).unwrap(),
+            "\"cerita\""
+        );
+    }
 
     #[test]
     fn aspect_sizes_are_720p() {

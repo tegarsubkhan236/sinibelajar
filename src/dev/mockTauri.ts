@@ -38,7 +38,14 @@ function proj(id: string, name: string, statuses: StepStatus[], errors: Partial<
   ORDER.forEach((s, i) => {
     steps[s] = { status: statuses[i] ?? "empty", error: errors[s] ?? null };
   });
-  return { id, name, prompt: "Jelaskan " + name.toLowerCase(), steps, fallback_scenes: [] };
+  return {
+    id,
+    name,
+    prompt: "Jelaskan " + name.toLowerCase(),
+    narration_style: "biasa",
+    steps,
+    fallback_scenes: [],
+  };
 }
 
 const D: StepStatus = "done";
@@ -276,6 +283,12 @@ export function installMock(scenario: Scenario): void {
       case "set_cast_role": {
         const found = (PROJECTS[args.workspace as string] ?? []).find((p) => p.id === args.project);
         if (!found) throw "Project tidak ditemukan";
+        return view(found);
+      }
+      case "set_narration_style": {
+        const found = (PROJECTS[args.workspace as string] ?? []).find((p) => p.id === args.project);
+        if (!found) throw "Project tidak ditemukan";
+        found.narration_style = args.style as Project["narration_style"];
         return view(found);
       }
       case "delete_workspace":

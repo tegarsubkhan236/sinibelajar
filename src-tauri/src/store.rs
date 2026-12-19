@@ -1,4 +1,4 @@
-use crate::model::{Project, StepStatus, Steps, Workspace};
+use crate::model::{NarrationStyle, Project, StepStatus, Steps, Workspace};
 use serde::{Serialize, de::DeserializeOwned};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -164,6 +164,7 @@ impl Store {
             id: new_id(&ws_dir, name),
             name: name.to_string(),
             prompt: String::new(),
+            narration_style: NarrationStyle::default(),
             steps: Steps::default(),
             fallback_scenes: Vec::new(),
         };

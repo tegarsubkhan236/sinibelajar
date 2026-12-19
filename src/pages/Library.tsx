@@ -12,10 +12,10 @@ import { useConfirm } from "../components/ConfirmDialog";
 import { PipelineDots, StatCard, StatusPill } from "../components/ui";
 import { channelTotals, pipelineCells, projectStatus, sortByAttention } from "../lib/pipeline";
 
+// The storytelling style itself (hook, "kamu", problem then fix, short sentences) is added by
+// the app (narration.rs GAYA_CERITA); these rules only say who watches and how long it runs.
 const DEFAULT_NARRATION_RULES =
-  "Tulis narasi dalam bahasa Indonesia yang santai dan mudah dipahami pelajar SMP. " +
-  "Satu ide per adegan, kalimat pendek, istilah sulit langsung dijelaskan. " +
-  "Total sekitar dua menit.";
+  "Penonton umum di YouTube yang belum tahu topiknya. Total sekitar dua menit.";
 
 const nf = new Intl.NumberFormat("id-ID");
 

@@ -162,7 +162,11 @@ export function WorkspacePage({ ws, go, onSaved }: { ws: string; go: Go; onSaved
               value={draft.narration_rules}
               onChange={(e) => set("narration_rules", e.target.value)}
             />
-            <small>Gaya bahasa, panjang video, dan siapa penontonnya.</small>
+            <small>
+              Gaya bahasa, panjang video, dan siapa penontonnya. Narasi dengan satu narator sudah memakai gaya
+              cerita santai: dibuka dengan kail, menyapa &quot;kamu&quot;, kalimat pendek, tahap demi tahap dengan
+              masalah lalu solusi. Tulis di sini bila mau lain; aturan ini yang dipakai bila bertentangan.
+            </small>
           </label>
           <label className="upload-check">
             <input

@@ -90,15 +90,9 @@ pub fn run_with(
 ) -> Result<(), String> {
     let workspace = store.load_workspace(ws)?;
     let dir = store.project_dir(ws, id)?;
-    let file = Store::read_json::<NarrationFile>(&dir.join(narration::FILE))
-        .map_err(|_| "Narasi belum dibuat. Buat narasi dulu.".to_string())?;
-    if file.song.is_some() || crate::song::is_sung(&file.scenes) {
-        return Err(
-            "Narasi ini lirik lagu anak, yang dinyanyikan dari lagu unggahan, bukan dibacakan. Nyalakan \"Untuk anak\" lagi, atau buat narasi baru."
-                .to_string(),
-        );
-    }
-    let scenes = file.scenes;
+    let scenes = Store::read_json::<NarrationFile>(&dir.join(narration::FILE))
+        .map_err(|_| "Narasi belum dibuat. Buat narasi dulu.".to_string())?
+        .scenes;
     let conversation = scenes.iter().any(|s| !s.lines.is_empty());
     let castings = if conversation { cast::castings(store, ws, id)? } else { Vec::new() };
     // Every voice is known before the first request.
@@ -270,14 +264,12 @@ mod tests {
             narration: text.to_string(),
             visual: "v".to_string(),
             lines: Vec::new(),
-            sung: false,
         }
     }
 
     fn write_narration(store: &Store, ws: &str, id: &str, texts: &[&str]) {
         let file = NarrationFile {
             scenes: texts.iter().map(|t| scene(t)).collect(),
-            song: None,
         };
         let path = store.project_dir(ws, id).unwrap().join(narration::FILE);
         Store::write_json(&path, &file).unwrap();
@@ -522,9 +514,7 @@ mod tests {
                 narration: narration::lines_as_text(&lines),
                 visual: "v".into(),
                 lines,
-                sung: false,
             }],
-            song: None,
         };
         Store::write_json(&store.project_dir(ws, id).unwrap().join(narration::FILE), &file).unwrap();
     }

@@ -760,7 +760,6 @@ mod tests {
             narration: "Daun membuat gula dari cahaya.".to_string(),
             visual: "Daun besar dengan sinar matahari".to_string(),
             lines: Vec::new(),
-            sung: false,
         }]
     }
 

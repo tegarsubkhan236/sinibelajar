@@ -198,6 +198,8 @@ export interface UploadOptions {
   /** UTC time like 2026-12-20T10:00:00Z; the video stays private until then. */
   publish_at: string | null;
   synthetic: boolean;
+  /** Zone the schedule was picked in, like "Asia/Jakarta"; publish_at stays UTC. */
+  time_zone: string;
 }
 
 export interface Uploaded {

@@ -52,6 +52,18 @@ fn yes() -> bool {
     true
 }
 
+/// The time zones the schedule picker offers, with their UTC offset in hours. Indonesia has
+/// no daylight saving time, so a fixed offset is exact.
+pub const TIME_ZONES: &[(&str, i64)] = &[
+    ("Asia/Jakarta", 7),
+    ("Asia/Makassar", 8),
+    ("Asia/Jayapura", 9),
+];
+
+fn default_time_zone() -> String {
+    TIME_ZONES[0].0.to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UploadOptions {
     pub privacy: Privacy,
@@ -61,6 +73,10 @@ pub struct UploadOptions {
     /// The video uses an AI voice and generated animation; YouTube asks creators to say so.
     #[serde(default = "yes")]
     pub synthetic: bool,
+    /// The zone the schedule time was picked in (only for showing it again; `publish_at` is
+    /// always UTC). Files from before this have none and get Jakarta (WIB).
+    #[serde(default = "default_time_zone")]
+    pub time_zone: String,
 }
 
 impl Default for UploadOptions {
@@ -69,6 +85,7 @@ impl Default for UploadOptions {
             privacy: Privacy::Private,
             publish_at: None,
             synthetic: true,
+            time_zone: default_time_zone(),
         }
     }
 }
@@ -741,6 +758,9 @@ pub fn save_options(
 
 /// Saving only checks that a given time is readable; being in the future is checked at upload.
 fn validate_shape(opts: &UploadOptions) -> Result<(), String> {
+    if !TIME_ZONES.iter().any(|(zone, _)| *zone == opts.time_zone) {
+        return Err("Zona waktu tidak dikenal. Pilih WIB, WITA atau WIT.".to_string());
+    }
     match &opts.publish_at {
         Some(at) if parse_utc(at).is_none() => {
             Err("Waktu tayang tidak terbaca. Pilih tanggal dan jam lagi.".to_string())
@@ -800,7 +820,7 @@ mod tests {
         let at = |secs: u64| UploadOptions {
             privacy: Privacy::Private,
             publish_at: Some(fmt_utc(secs)),
-            synthetic: true,
+            ..UploadOptions::default()
         };
         assert!(validate_options(&at(NOW + 3600), NOW).is_ok());
         let err = validate_options(&at(NOW - 10), NOW).unwrap_err();
@@ -845,7 +865,7 @@ mod tests {
             &UploadOptions {
                 privacy: Privacy::Unlisted,
                 publish_at: None,
-                synthetic: true,
+                ..UploadOptions::default()
             },
             false,
         );
@@ -868,6 +888,7 @@ mod tests {
             privacy: Privacy::Public,
             publish_at: Some("2026-12-20T11:00:00Z".to_string()),
             synthetic: false,
+            ..UploadOptions::default()
         };
         let meta = build_metadata(&option(), &opts, false);
         assert_eq!(meta["status"]["privacyStatus"], "private");
@@ -1156,7 +1177,7 @@ mod tests {
             &UploadOptions {
                 privacy: Privacy::Public,
                 publish_at: None,
-                synthetic: true,
+                ..UploadOptions::default()
             },
         )
         .unwrap();
@@ -1270,7 +1291,7 @@ mod tests {
         let past = UploadOptions {
             privacy: Privacy::Private,
             publish_at: Some(fmt_utc(NOW - 100)),
-            synthetic: true,
+            ..UploadOptions::default()
         };
         Store::write_json(&pdir.join(OPTIONS_FILE), &past).unwrap();
         assert!(
@@ -1299,12 +1320,48 @@ mod tests {
             privacy: Privacy::Unlisted,
             publish_at: None,
             synthetic: false,
+            ..UploadOptions::default()
         };
         save_options(&store, &ws, &id, ok.clone()).unwrap();
         assert_eq!(
             load_options_or_default(&store.project_dir(&ws, &id).unwrap()),
             ok
         );
+    }
+
+    #[test]
+    fn a_schedule_and_its_time_zone_are_kept_with_the_project() {
+        let (_dir, store, ws, id) = project();
+        let scheduled = UploadOptions {
+            privacy: Privacy::Private,
+            publish_at: Some("2026-12-20T09:00:00Z".to_string()),
+            synthetic: true,
+            time_zone: "Asia/Makassar".to_string(),
+        };
+        save_options(&store, &ws, &id, scheduled.clone()).unwrap();
+        assert_eq!(
+            load_options_or_default(&store.project_dir(&ws, &id).unwrap()),
+            scheduled
+        );
+    }
+
+    #[test]
+    fn save_options_rejects_an_unknown_time_zone() {
+        let (_dir, store, ws, id) = project();
+        let bad = UploadOptions {
+            time_zone: "Europe/Paris".to_string(),
+            ..UploadOptions::default()
+        };
+        let err = save_options(&store, &ws, &id, bad).unwrap_err();
+        assert!(err.contains("Zona waktu"), "{err}");
+    }
+
+    #[test]
+    fn old_option_files_without_a_time_zone_get_jakarta() {
+        let old: UploadOptions =
+            serde_json::from_str(r#"{"privacy":"private","publish_at":null,"synthetic":true}"#)
+                .unwrap();
+        assert_eq!(old.time_zone, "Asia/Jakarta");
     }
 
     /// A pretend YouTube that is busy processing for `busy` checks, then done, and records the

@@ -152,7 +152,7 @@ function view(p: Project): ProjectView {
               },
             ],
           },
-    upload_options: { privacy: "private", publish_at: null, synthetic: true },
+    upload_options: { privacy: "private", publish_at: null, synthetic: true, time_zone: "Asia/Jakarta" },
     youtube_video: null,
     cast: {
       roles: [

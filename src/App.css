@@ -865,6 +865,16 @@ textarea {
   color: var(--ink-soft);
 }
 
+.upload-schedule {
+  display: grid;
+  gap: 4px;
+  padding-left: 26px;
+}
+
+.upload-schedule .field {
+  margin-bottom: 0;
+}
+
 .upload .hint {
   margin: 0;
   color: var(--ink-soft);
